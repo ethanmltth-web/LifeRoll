@@ -33,6 +33,8 @@
       const stage = SCHOOL_STAGES.find((s) => ch.age >= s.start && ch.age <= s.end);
       if (stage && !ed.dropout) {
         if (ed.stage !== stage.id) { ed.stage = stage.id; ed.inSchool = true; ed.schoolType = stage.name; ensureSchoolBars(ch); }
+        ensureSchoolWorld(state);
+        socialYear(state, yearLog);
         teamYear(state, yearLog);
         if (ch.age === stage.end) {
           // graduation
@@ -62,7 +64,7 @@
       const ch = state.char, ed = ch.education;
       const team = TEAMS.find((t) => t.id === id);
       if (!team) return { ok: false, text: 'That team is gone.' };
-      if (ch.age < 11 || ch.age > 22) return { ok: false, text: 'Wrong age for school teams.' };
+      if (ch.age < 6 || ch.age > 22) return { ok: false, text: 'Wrong age for school teams.' };
       if (!ed.inSchool) return { ok: false, text: 'You are not in school.' };
       if (ed.team) return { ok: false, text: 'You are already on ' + ed.team.name + '.' };
       const stat = ch.stats[team.stat] || 50;
@@ -128,7 +130,18 @@
       ed.inSchool = false; ed.dropout = true; ed.stage = 'dropout';
       E().applyEffect(state, { smarts: -3, happiness: +2 });
       return { ok: true, text: 'You dropped out of school.' };
-    }
+    },
+    syncSocial(state) { ensureSchoolWorld(state); return state.char.education; },
+    crowdName(ch) { return crowdName(ch); },
+    clubs() { return (data().clubs) || []; },
+    classmates(ch, classId) { return classmatesOf(ch, classId); },
+    friendOdds(state, id) { return friendChance(state, classmatesOf(state.char).find((r) => r.id === id)); },
+    joinClub(state, id) { return joinClub(state, id); },
+    leaveClub(state, id) { return leaveClub(state, id); },
+    withKid(state, id, act) { return withKid(state, id, act); },
+    acceptOffer(state, index) { return acceptOffer(state, index); },
+    declineOffer(state, index) { return declineOffer(state, index); },
+    catchUp(state) { return catchUpAll(state); }
   };
 
   // ---------------------------------------------------------------------
@@ -645,6 +658,376 @@
     if (!j.extra || j.extra.label !== spec[0]) j.extra = { label: spec[0], emoji: spec[1], value: j.extra && j.extra.value != null ? j.extra.value : rng().int(30, 55) };
   }
 
+  const GROUPS = [
+    { id: 'queen', label: 'Queen bee', emoji: '👑', w: 1, pop: [82, 98] },
+    { id: 'popular', label: 'Popular', emoji: '✨', w: 3, pop: [66, 88] },
+    { id: 'jock', label: 'Jock', emoji: '🏅', w: 3, pop: [48, 78] },
+    { id: 'brain', label: 'Brain', emoji: '🧠', w: 3, pop: [28, 58] },
+    { id: 'quiet', label: 'Quiet', emoji: '🤫', w: 4, pop: [8, 36] },
+    { id: 'bully', label: 'Bully', emoji: '😈', w: 2, pop: [40, 72] },
+    { id: 'regular', label: 'Regular', emoji: '🙂', w: 6, pop: [22, 55] }
+  ];
+
+  function crowdName(ch) {
+    const p = (ch.education && ch.education.popularity) || 0;
+    if (p >= 88) return ch.sex === 'female' ? 'Queen bee' : 'Top of the school';
+    if (p >= 70) return 'Popular';
+    if (p >= 45) return 'Known';
+    if (p >= 25) return 'Regular';
+    return 'Loner';
+  }
+  function classmatesOf(ch, classId) {
+    return (ch.relationships || []).filter((r) => r.alive && r.type === 'classmate' && (!classId || r.classId === classId));
+  }
+  function clubById(id) { return ((data().clubs) || []).find((c) => c.id === id); }
+  function localSchoolName(ch, stage) {
+    const place = ch.city || ch.country || 'Town';
+    const kind = stage === 'elementary' ? 'Elementary' : stage === 'middle' ? 'Middle School' : 'High School';
+    return place + ' ' + kind;
+  }
+  function gradeName(age) { return 'Grade ' + Math.max(1, age - 5); }
+  function personName(ch, used, forceSex) {
+    const names = data().names || {};
+    const pool = names[ch.country] || names.default || { male: ['Alex'], female: ['Sam'], last: ['Lee'] };
+    let sex = forceSex || (rng().chance(0.5) ? 'male' : 'female');
+    let name = 'Kid';
+    for (let n = 0; n < 8; n++) {
+      const firsts = sex === 'female' ? (pool.female || pool.male) : (pool.male || pool.female);
+      name = rng().pick(firsts || ['Jordan']) + ' ' + rng().pick(pool.last || ['Lee']);
+      if (!used.has(name)) break;
+      sex = rng().chance(0.5) ? 'male' : 'female';
+    }
+    used.add(name);
+    return { sex: sex, name: name };
+  }
+  function pickGroup(allowQueen) {
+    const bag = GROUPS.filter((g) => allowQueen || g.id !== 'queen');
+    return rng().weighted(bag, (g) => g.w);
+  }
+  function retireClassmates(ch) {
+    const old = classmatesOf(ch);
+    if (!old.length) return 0;
+    let kept = 0;
+    ch.relationships = ch.relationships.filter((r) => {
+      if (r.type !== 'classmate') return true;
+      if (r.friend || r.rel >= 60) { r.type = 'friend'; kept++; return true; }
+      return false;
+    });
+    return kept;
+  }
+  function buildClasses(state) {
+    const ch = state.char, ed = ch.education;
+    const letters = ['A', 'B', 'C', 'D'];
+    const mine = rng().int(0, letters.length - 1);
+    const used = new Set();
+    ed.classes = letters.map((letter, i) => ({ id: (ed.stage || 's') + letter + (ed.schoolName || ''), name: 'Class ' + letter, mine: i === mine }));
+    const your = ed.classes[mine];
+    let queenLeft = true;
+    ed.classes.forEach((room) => {
+      const count = 8;
+      let bullies = 0;
+      for (let n = 0; n < count; n++) {
+        const forceQueen = queenLeft && room === your && n === 0;
+        let group = forceQueen ? GROUPS[0] : pickGroup(queenLeft && room === your);
+        if (group.id === 'bully' && bullies >= 1) group = GROUPS.find((g) => g.id === 'regular');
+        if (group.id === 'bully') bullies++;
+        if (group.id === 'queen') queenLeft = false;
+        const who = personName(ch, used, group.id === 'queen' ? 'female' : null);
+        const pop = rng().int(group.pop[0], group.pop[1]);
+        const likes = rng().pick(['smarts', 'looks', 'health', 'karma']);
+        const kid = E().addRelationship(ch, {
+          type: 'classmate', name: who.name, sex: who.sex, age: ch.age + rng().int(-1, 1),
+          rel: rng().int(8, 36), classId: room.id, group: group.id, glabel: group.label, emoji: group.emoji,
+          pop: pop, likes: likes, friend: false
+        });
+        kid.age = Math.max(5, kid.age);
+      }
+    });
+    const queen = classmatesOf(ch).find((r) => r.group === 'queen');
+    return queen ? queen.name : '';
+  }
+  function schoolPool(country) {
+    const all = (data().realSchools) || {};
+    return (all[country] || []).concat(all.World || []);
+  }
+  function offerFits(ch, school) {
+    const ed = ch.education;
+    const n = school.need || {};
+    if (n.grades && (ed.grades || 0) < n.grades - 12) return false;
+    if (n.pop && (ed.popularity || 0) < n.pop - 12) return false;
+    if (n.looks && ch.stats.looks < n.looks - 10) return false;
+    if (n.smarts && ch.stats.smarts < n.smarts - 10) return false;
+    if (n.sport && (!(ed.team) || (ed.team.skill || 0) < n.sport - 8)) return false;
+    return true;
+  }
+  function offerWhy(ch, school) {
+    const n = school.need || {};
+    if (n.sport) return 'A coach liked your tape.';
+    if (n.pop && n.looks) return 'They heard who runs your hallway.';
+    if (n.pop) return 'Your name got around.';
+    if ((ch.education.grades || 0) >= (n.grades || 70)) return 'Your grades got their attention.';
+    return 'They are willing to take a chance.';
+  }
+  function rollOffers(state) {
+    const ch = state.char, ed = ch.education;
+    ed.offerAge = ch.age;
+    const pool = schoolPool(ch.country).filter((s) => s.name !== ed.schoolName && offerFits(ch, s));
+    if (!pool.length) { ed.offers = []; return; }
+    const picked = rng().sample(pool, Math.min(pool.length, rng().chance(0.45) ? 2 : 1));
+    ed.offers = picked.map((s) => {
+      const scholarship = (ed.grades || 0) >= 85 || (ed.popularity || 0) >= 82 || (ed.team && ed.team.skill >= 78);
+      return {
+        name: s.name, city: s.city, perk: s.perk || 'smarts', cost: scholarship ? 0 : (s.cost || 0),
+        scholarship: !!(s.cost && scholarship), why: offerWhy(ch, s)
+      };
+    });
+  }
+  function ensureSchoolWorld(state) {
+    const ch = state.char, ed = ch.education;
+    if (!ed || !ed.inSchool || ch.age < 6 || ed.dropout) return;
+    if (ed.stage !== 'elementary' && ed.stage !== 'middle' && ed.stage !== 'high') return;
+    ensureSchoolBars(ch);
+    if (!ed.schoolName || ed.socialStage !== ed.stage) {
+      if (ed.socialStage && ed.socialStage !== ed.stage) ed.schoolName = '';
+      ed.socialStage = ed.stage;
+    }
+    if (!ed.schoolName) ed.schoolName = localSchoolName(ch, ed.stage);
+    if (ed.popularity == null) ed.popularity = clamp(Math.round((ch.stats.looks || 50) * 0.45 + (ch.stats.happiness || 50) * 0.2), 8, 82);
+    const key = ed.stage + '|' + ed.schoolName;
+    if (ed.classKey !== key || !ed.classes || !ed.classes.length || !classmatesOf(ch).length) {
+      const kept = retireClassmates(ch);
+      if (ed.team && ed._teamSchool && ed._teamSchool !== ed.schoolName) ed.team = null;
+      ed._teamSchool = ed.schoolName;
+      ed.classKey = key;
+      ed.clubs = [];
+      const queen = buildClasses(state);
+      ed.queen = queen;
+      if (kept) { /* friends from the last school stay in People */ }
+    }
+    if (ed.stage === 'high' && ch.age >= 14 && ch.age <= 16 && ed.offerAge !== ch.age && !(ch.criminal && ch.criminal.inPrison)) rollOffers(state);
+  }
+  function socialYear(state, yearLog) {
+    const ch = state.char, ed = ch.education;
+    if (!ed || !ed.inSchool || !ed.classes) return;
+    let d = rng().int(-4, 2);
+    if (ch.stats.looks >= 70) d += 2;
+    if (ed.team) d += 2;
+    d += Math.min(3, (ed.clubs || []).length);
+    const pals = classmatesOf(ch).filter((r) => r.friend && r.pop >= 70);
+    d += Math.min(3, pals.length);
+    ed.popularity = clamp((ed.popularity || 30) + d, 0, 100);
+    (ed.clubs || []).forEach((id) => {
+      const c = clubById(id);
+      if (!c) return;
+      if (c.stat === 'karma') ch.stats.karma = clamp(ch.stats.karma + 1, -100, 100);
+      else if (c.stat && ch.stats[c.stat] != null) ch.stats[c.stat] = clamp(ch.stats[c.stat] + 1, 0, 100);
+    });
+    const kids = classmatesOf(ch);
+    const queen = kids.find((r) => r.group === 'queen');
+    const bully = kids.find((r) => r.group === 'bully');
+    if (queen && rng().chance(0.28)) {
+      if (ed.popularity >= 62 || queen.friend) {
+        queen.rel = clamp(queen.rel + rng().int(2, 6), 0, 100);
+        ed.popularity = clamp(ed.popularity + 3, 0, 100);
+        yearLog.push({ text: '👑 ' + queen.name + ' saved you a seat. People noticed.', type: 'school' });
+      } else {
+        ed.popularity = clamp(ed.popularity - 3, 0, 100);
+        yearLog.push({ text: '👑 ' + queen.name + ' looked through you like you were glass.', type: 'school' });
+      }
+    } else if (bully && rng().chance(0.22)) {
+      if (ed.popularity >= 55) {
+        bully.rel = clamp(bully.rel - 4, 0, 100);
+        yearLog.push({ text: '😈 ' + bully.name + ' backed off. Being known helps.', type: 'school' });
+      } else {
+        E().applyEffect(state, { happiness: -4 });
+        ed.popularity = clamp(ed.popularity - 2, 0, 100);
+        yearLog.push({ text: '😈 ' + bully.name + ' made the class laugh at you.', type: 'school' });
+      }
+    } else if (rng().chance(0.2) && kids.length) {
+      const kid = rng().pick(kids);
+      kid.rel = clamp(kid.rel + rng().int(1, 4), 0, 100);
+      yearLog.push({ text: (kid.emoji || '🙂') + ' ' + kid.name + ' (' + kid.glabel + ') talked to you at lunch.', type: 'school' });
+    }
+    if (ed.offers && ed.offers.length) yearLog.push({ text: '🏫 ' + ed.offers[0].name + ' sent an offer.', type: 'school' });
+  }
+  function clubNeedText(c) {
+    const n = c.need || {};
+    const bits = [];
+    if (n.pop) bits.push('pop ' + n.pop);
+    if (n.looks) bits.push('looks ' + n.looks);
+    if (n.smarts) bits.push('smarts ' + n.smarts);
+    if (n.karma) bits.push('karma ' + n.karma);
+    if (n.minAge) bits.push('age ' + n.minAge);
+    return bits.length ? bits.join(' · ') : 'Open';
+  }
+  function clubOk(ch, c) {
+    const n = c.need || {};
+    const ed = ch.education;
+    if (n.minAge && ch.age < n.minAge) return false;
+    if (n.pop && (ed.popularity || 0) < n.pop) return false;
+    if (n.looks && ch.stats.looks < n.looks) return false;
+    if (n.smarts && ch.stats.smarts < n.smarts) return false;
+    if (n.karma != null && ch.stats.karma < n.karma) return false;
+    return true;
+  }
+  function joinClub(state, id) {
+    const ch = state.char, ed = ch.education;
+    if (!ed.inSchool) return { ok: false, text: 'You are not in school.' };
+    const c = clubById(id);
+    if (!c) return { ok: false, text: 'That club is gone.' };
+    ed.clubs = ed.clubs || [];
+    if (ed.clubs.indexOf(id) >= 0) return { ok: false, text: 'You are already in ' + c.name + '.' };
+    if (ed.clubs.length >= 2) return { ok: false, text: 'Two clubs is the limit. Quit one first.' };
+    if (!clubOk(ch, c)) return { ok: false, text: c.emoji + ' ' + c.name + ' said no. They want ' + clubNeedText(c) + '.' };
+    ed.clubs.push(id);
+    ed.popularity = clamp((ed.popularity || 30) + (c.pop || 1), 0, 100);
+    return { ok: true, text: c.emoji + ' You joined ' + c.name + '.' };
+  }
+  function leaveClub(state, id) {
+    const ed = state.char.education;
+    const c = clubById(id);
+    ed.clubs = (ed.clubs || []).filter((x) => x !== id);
+    return { ok: true, text: 'You left ' + (c ? c.name : 'the club') + '.' };
+  }
+  function friendChance(state, kid) {
+    if (!kid) return 0;
+    const ch = state.char;
+    const pop = (ch.education && ch.education.popularity) || 0;
+    let p = 0.08 + pop / 150 + (kid.rel || 0) / 350;
+    if (kid.friend) return 1;
+    if (kid.group === 'queen') p -= 0.28;
+    else if (kid.group === 'popular') p -= 0.12;
+    else if (kid.group === 'bully') p -= 0.06;
+    else if (kid.group === 'quiet' || kid.group === 'brain') p += 0.16;
+    if (kid.likes && ch.stats[kid.likes] >= 65) p += 0.14;
+    if (kid.group === 'queen' && pop >= 80) p += 0.35;
+    if (kid.group === 'popular' && pop >= 60) p += 0.2;
+    return clamp(p, 0.04, 0.94);
+  }
+  function didAlready(kid, act, age) {
+    kid.did = kid.did || {};
+    if (kid.did[act] === age) return true;
+    kid.did[act] = age;
+    return false;
+  }
+  function withKid(state, id, act) {
+    const ch = state.char, ed = ch.education;
+    const kid = (ch.relationships || []).find((r) => r.id === id && r.type === 'classmate' && r.alive);
+    if (!kid) return { ok: false, text: 'They are not in your grade anymore.' };
+    if (!ed.inSchool) return { ok: false, text: 'You are not in school.' };
+    if (act === 'friend' && kid.friend) return { ok: false, text: kid.name + ' is already your friend.' };
+    if (didAlready(kid, act, ch.age)) return { ok: false, text: 'You already did that with ' + kid.name + ' this year.' };
+    const chance = friendChance(state, kid);
+    if (act === 'friend') {
+      if (!rng().chance(chance)) {
+        ed.popularity = clamp((ed.popularity || 0) - 2, 0, 100);
+        kid.rel = clamp(kid.rel - 4, 0, 100);
+        return { ok: false, text: kid.emoji + ' ' + kid.name + ' does not want to be friends.' };
+      }
+      kid.friend = true;
+      kid.rel = clamp(kid.rel + rng().int(14, 24), 0, 100);
+      const bump = kid.group === 'queen' ? 10 : kid.group === 'popular' ? 6 : 3;
+      ed.popularity = clamp((ed.popularity || 0) + bump, 0, 100);
+      return { ok: true, text: kid.emoji + ' ' + kid.name + ' is your friend now.' };
+    }
+    if (act === 'hang' || act === 'study') {
+      const easy = kid.friend || act === 'study';
+      if (!easy && !rng().chance(clamp(chance + 0.12, 0.05, 0.95))) {
+        kid.rel = clamp(kid.rel - 2, 0, 100);
+        return { ok: false, text: kid.name + ' said they were busy. They were not.' };
+      }
+      if (act === 'hang') {
+        kid.rel = clamp(kid.rel + rng().int(4, 9), 0, 100);
+        ed.popularity = clamp((ed.popularity || 0) + (kid.pop >= 70 ? 3 : 1), 0, 100);
+        E().applyEffect(state, { happiness: 2 });
+        return { ok: true, text: kid.emoji + ' You hung out with ' + kid.name + '.' };
+      }
+      const g = kid.group === 'brain' ? rng().int(4, 8) : rng().int(1, 4);
+      ed.grades = clamp((ed.grades || 50) + g, 0, 100);
+      kid.rel = clamp(kid.rel + rng().int(3, 7), 0, 100);
+      E().applyEffect(state, { smarts: 1 });
+      return { ok: true, text: '📚 Studied with ' + kid.name + '. Grades ' + ed.grades + '.' };
+    }
+    if (act === 'gossip') {
+      if (!rng().chance(clamp(chance + 0.05, 0.08, 0.9))) {
+        ed.popularity = clamp((ed.popularity || 0) - 5, 0, 100);
+        return { ok: false, text: 'The gossip got back to ' + kid.name + '. You look worse.' };
+      }
+      const others = classmatesOf(ch).filter((r) => r.id !== kid.id);
+      if (others.length) {
+        const target = rng().pick(others);
+        target.rel = clamp(target.rel - rng().int(3, 8), 0, 100);
+      }
+      kid.rel = clamp(kid.rel + rng().int(2, 6), 0, 100);
+      ed.popularity = clamp((ed.popularity || 0) + 4, 0, 100);
+      E().applyEffect(state, { karma: -2, happiness: 1 });
+      return { ok: true, text: '🗣️ You and ' + kid.name + ' talked about everyone else.' };
+    }
+    if (act === 'compliment') {
+      const extra = kid.likes && ch.stats[kid.likes] >= 60 ? 4 : 0;
+      kid.rel = clamp(kid.rel + rng().int(3, 6) + extra, 0, 100);
+      if (kid.group === 'queen' || kid.group === 'popular') ed.popularity = clamp((ed.popularity || 0) + 2, 0, 100);
+      return { ok: true, text: kid.emoji + ' ' + kid.name + ' took the compliment.' };
+    }
+    return { ok: false, text: 'Nothing happened.' };
+  }
+  function acceptOffer(state, index) {
+    const ch = state.char, ed = ch.education;
+    const offer = (ed.offers || [])[index];
+    if (!offer) return { ok: false, text: 'That offer expired.' };
+    if (offer.cost && ch.money < offer.cost) return { ok: false, text: offer.name + ' costs ' + ch.currency + fmt(offer.cost) + '.' };
+    if (offer.cost) E().addMoney(state, -offer.cost);
+    const kept = retireClassmates(ch);
+    ed.schoolName = offer.name;
+    ed.schoolType = offer.name;
+    ed.classKey = '';
+    ed.classes = [];
+    ed.offers = [];
+    if (ed.team) ed.team = null;
+    ensureSchoolWorld(state);
+    if (offer.perk === 'pop' || offer.perk === 'both') ed.popularity = clamp((ed.popularity || 40) + 8, 0, 100);
+    if (offer.perk === 'smarts' || offer.perk === 'both') {
+      ch.stats.smarts = clamp(ch.stats.smarts + 4, 0, 100);
+      ed.grades = clamp((ed.grades || 50) + 4, 0, 100);
+    }
+    if (offer.perk === 'sport') ch.stats.health = clamp(ch.stats.health + 4, 0, 100);
+    const tail = kept ? ' ' + kept + ' old friends stayed in your life.' : '';
+    return { ok: true, text: '🏫 You now go to ' + offer.name + ' in ' + offer.city + '.' + tail };
+  }
+  function declineOffer(state, index) {
+    const ed = state.char.education;
+    const offer = (ed.offers || [])[index];
+    if (!offer) return { ok: false, text: 'That offer is gone.' };
+    ed.offers = ed.offers.filter((_, i) => i !== index);
+    return { ok: true, text: 'You turned down ' + offer.name + '.' };
+  }
+  function catchUpAll(state) {
+    const ch = state.char;
+    if (ch.flags.catchAge === ch.age) return { ok: false, text: 'You already caught up with everyone this year.' };
+    ch.flags.catchAge = ch.age;
+    const ed = ch.education || {};
+    let yes = 0, no = 0;
+    let snub = '';
+    (ch.relationships || []).forEach((r) => {
+      if (!r.alive) return;
+      const family = ['mother', 'father', 'sibling', 'child', 'partner', 'spouse', 'fiance'].indexOf(r.type) >= 0;
+      if (family) { r.rel = clamp(r.rel + rng().int(2, 5), 0, 100); yes++; return; }
+      const pop = ed.popularity || Math.round((ch.stats.looks || 40) * 0.4);
+      const p = clamp(0.18 + pop / 160 + (r.rel || 0) / 280 + (r.friend ? 0.25 : 0), 0.06, 0.92);
+      if (rng().chance(p)) { r.rel = clamp(r.rel + rng().int(3, 7), 0, 100); yes++; }
+      else {
+        no++;
+        if (r.type === 'classmate') r.rel = clamp(r.rel - 1, 0, 100);
+        if (!snub) snub = (r.emoji ? r.emoji + ' ' : '') + r.name;
+      }
+    });
+    const tail = snub ? ' ' + snub + ' ignored you.' : '';
+    return { ok: true, text: 'Caught up with ' + yes + '. ' + no + ' were not interested.' + tail };
+  }
+  eduSystem.clubNeed = clubNeedText;
+  eduSystem.clubOk = (ch, id) => { const c = clubById(id); return c ? clubOk(ch, c) : false; };
+  eduSystem.gradeName = gradeName;
+
   const TEAMS = [
     { id: 'soccer', name: 'Soccer', emoji: '⚽', stat: 'health' },
     { id: 'basketball', name: 'Basketball', emoji: '🏀', stat: 'health' },
@@ -664,7 +1047,7 @@
     const ch = state.char, ed = ch.education;
     if (!ed || !ed.team) return;
     const t = ed.team;
-    const inRange = ed.inSchool && ch.age >= 11 && ch.age <= 22 && !ch.criminal.inPrison;
+    const inRange = ed.inSchool && ch.age >= 6 && ch.age <= 22 && !ch.criminal.inPrison;
     if (!inRange) {
       yearLog.push({ text: t.emoji + ' You left ' + t.name + '.', type: 'school' });
       ed.team = null;

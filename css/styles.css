@@ -169,6 +169,8 @@ button { font-family: inherit; cursor: pointer; border: none; color: inherit; }
 .choice:hover { border-color: var(--gold-2); background: #262b38; }
 .choice:active { transform: scale(0.98); }
 .choice .meta { color: var(--muted); font-size: 0.78rem; font-weight: 600; max-width: 42%; text-align: right; line-height: 1.25; white-space: nowrap; }
+.choice.kid > span { flex: 1; min-width: 0; }
+.choice.kid .bar { margin-top: 6px; height: 6px; width: 100%; }
 .choice .key {
   flex: 0 0 auto; width: 26px; height: 26px; border-radius: 8px; background: var(--bg);
   border: 1px solid var(--line); font-size: 0.78rem; font-weight: 800;

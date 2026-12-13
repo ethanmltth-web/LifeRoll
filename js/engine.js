@@ -1217,6 +1217,7 @@
     if (patch.school && ch.education) {
       if (patch.school.grades != null) ch.education.grades = clamp(Math.round(patch.school.grades), 0, 100);
       if (patch.school.effort != null) ch.education.effort = clamp(Math.round(patch.school.effort), 0, 100);
+      if (patch.school.popularity != null) ch.education.popularity = clamp(Math.round(patch.school.popularity), 0, 100);
     }
     if (patch.jobbar && ch.job) {
       if (patch.jobbar.performance != null) ch.job.performance = clamp(Math.round(patch.jobbar.performance), 0, 100);

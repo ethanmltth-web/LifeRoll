@@ -280,6 +280,7 @@
     let extra = '';
     if (ch.education && ch.education.inSchool) {
       extra += `<div class="section-title">School</div>` + bar('school', 'grades', 'Grades', ch.education.grades) + bar('school', 'effort', 'Performance', ch.education.effort);
+      if (ch.education.popularity != null) extra += bar('school', 'popularity', 'Popularity', ch.education.popularity);
     }
     if (ch.job) {
       extra += `<div class="section-title">Job</div>` + bar('jobbar', 'performance', 'Performance', ch.job.performance);
@@ -408,7 +409,7 @@
   }
 
   function relEmoji(r) {
-    const m = { mother: '👩', father: '👨', sibling: '🧒', partner: '💕', spouse: '💍', fiance: '💍', child: '👶', friend: '👋', coworker: '💼' };
+    const m = { mother: '👩', father: '👨', sibling: '🧒', partner: '💕', spouse: '💍', fiance: '💍', child: '👶', friend: '👋', coworker: '💼', classmate: '🎒' };
     return m[r.type] || '🙂';
   }
 
@@ -529,16 +530,26 @@
   function schoolControlsHtml() {
     const ch = state.char, ed = ch.education;
     let html = `<div class="section-title">School</div>`;
+    if (ed.inSchool && RTP.eduSystem.syncSocial && ed.stage !== 'university') RTP.eduSystem.syncSocial(state);
     if (ed.inSchool) {
       if (ed.grades == null) ed.grades = Math.max(8, Math.min(96, Math.round((ch.stats.smarts || 50) * 0.65 + 15)));
       if (ed.effort == null) ed.effort = Math.max(10, Math.min(90, Math.round(40 + (ch.stats.smarts || 50) * 0.25)));
-      html += `<div class="list-item"><div class="li-main"><div class="li-title">🎓 ${esc(ed.schoolType)}</div></div></div>`;
+      const place = ed.schoolName || ed.schoolType;
+      html += `<div class="list-item"><div class="li-main"><div class="li-title">🎓 ${esc(place)}</div></div></div>`;
       html += meter('📝 Grades', ed.grades, 'smarts');
       html += meter('📈 Performance', ed.effort, 'happiness');
+      if (ed.popularity != null && ed.stage !== 'university') html += meter('⭐ ' + esc(RTP.eduSystem.crowdName(ch)), ed.popularity, 'looks');
       html += `<div class="tiles tiles-4">`;
       html += `<button class="tile" data-s="study"><b>📚</b><span>Study</span></button>`;
+      if (ed.classes && ed.classes.length) html += `<button class="tile" data-s="classes"><b>🏫</b><span>Classes</span></button>`;
+      if (ed.stage !== 'university') html += `<button class="tile" data-s="clubs"><b>🎭</b><span>Clubs</span></button>`;
+      if (ch.age >= 6 && ch.age <= 22 && ed.stage !== 'university') html += `<button class="tile" data-s="teams"><b>🏅</b><span>Teams</span></button>`;
       html += `<button class="tile danger" data-s="drop"><b>🏃</b><span>Drop out</span></button>`;
       html += `</div>`;
+      if (ed.team) html += `<div class="lead">${ed.team.emoji} ${esc(ed.team.name)}${ed.team.captain ? ' · Captain' : ''}</div>`;
+      (ed.offers || []).forEach((o, i) => {
+        html += `<button class="choice" data-offer="${i}"><span>🏫 ${esc(o.name)}</span><span class="meta">${esc(o.city)}${o.scholarship ? ' · free' : o.cost ? ' · ' + ch.currency + fmt(o.cost) : ''}</span></button>`;
+      });
     } else if (ch.age < 6) {
       html += `<div class="lead">Too young.</div>`;
     } else if (ed.degrees.length) {
@@ -547,30 +558,120 @@
     if (ch.age >= 18 && ed.degrees.includes('High School Diploma') && !(ed.inSchool && ed.stage === 'university')) {
       html += `<button class="choice" data-s="uni"><span>🎓 University</span></button>`;
     }
-    if (ed.inSchool && ch.age >= 11 && ch.age <= 22) {
-      html += `<div class="section-title">Teams</div>`;
-      if (ed.team) {
-        const pack = (RTP.eduSystem.statPack && RTP.eduSystem.statPack[ed.team.id]) || [];
-        html += `<div class="list-item"><div class="li-main"><div class="li-title">${ed.team.emoji} ${esc(ed.team.name)}${ed.team.captain ? ' · Captain' : ''}</div></div></div>`;
-        html += sportMeters(pack, ed.team.stats, 'train');
-        html += `<div class="tiles tiles-4"><button class="tile danger" data-s="leave"><b>🚪</b><span>Quit</span></button></div>`;
-      } else {
-        html += `<div class="tiles">${RTP.eduSystem.teams().map((t) => `<button class="tile" data-team="${t.id}"><b>${t.emoji}</b><span>${esc(t.name)}</span></button>`).join('')}</div>`;
-      }
-    }
     return html;
   }
   function bindSchool(refresh) {
     const map = {
       study: () => RTP.eduSystem.study(state),
       drop: () => RTP.eduSystem.dropOut(state),
-      practice: () => RTP.eduSystem.practice(state),
-      leave: () => RTP.eduSystem.leaveTeam(state),
-      uni: () => RTP.eduSystem.enrollUniversity(state, RTP.rng.pick((RTP.data.majors) || [{ field: 'Business', degree: "Bachelor's in Business" }, { field: 'Medicine', degree: 'Pre-Med Degree' }, { field: 'Law', degree: 'Pre-Law Degree' }, { field: 'Engineering', degree: "Bachelor's in Engineering" }, { field: 'Arts', degree: "Bachelor's in Arts" }]))
+      uni: () => RTP.eduSystem.enrollUniversity(state, RTP.rng.pick((RTP.data.majors) || [{ field: 'Business', degree: "Bachelor's in Business" }, { field: 'Medicine', degree: 'Pre-Med Degree' }, { field: 'Law', degree: 'Pre-Law Degree' }, { field: 'Engineering', degree: "Bachelor's in Engineering" }, { field: 'Arts', degree: "Bachelor's in Arts" }])),
+      classes: () => { classListSheet(); return null; },
+      clubs: () => { clubSheet(); return null; },
+      teams: () => { teamSheet(); return null; }
     };
-    app().querySelectorAll('[data-s]').forEach((b) => (b.onclick = () => { const r = map[b.dataset.s](); actionResult(r); refresh(); }));
-    app().querySelectorAll('[data-team]').forEach((b) => (b.onclick = () => { actionResult(RTP.eduSystem.tryOut(state, b.dataset.team)); refresh(); }));
-    app().querySelectorAll('[data-train]').forEach((b) => (b.onclick = () => { actionResult(RTP.eduSystem.train(state, b.dataset.train)); refresh(); }));
+    app().querySelectorAll('[data-s]').forEach((b) => (b.onclick = () => {
+      const fn = map[b.dataset.s];
+      if (!fn) return;
+      const r = fn();
+      if (r) { actionResult(r); refresh(); }
+    }));
+    app().querySelectorAll('[data-offer]').forEach((b) => (b.onclick = () => offerSheet(+b.dataset.offer)));
+  }
+  function classListSheet() {
+    const ed = state.char.education;
+    const grade = RTP.eduSystem.gradeName ? RTP.eduSystem.gradeName(state.char.age) : '';
+    const rooms = (ed.classes || []).slice().sort((a, b) => (b.mine - a.mine));
+    let html = `<h2>🏫 Classes</h2><div class="lead">${esc(grade)} at ${esc(ed.schoolName || 'school')}. Same year. Yours is marked.</div>`;
+    html += rooms.map((room, i) => {
+      const idx = ed.classes.indexOf(room);
+      return `<button class="choice" data-room="${idx}"><span>${room.mine ? '⭐ ' : ''}${esc(room.name)}</span><span class="meta">${room.mine ? 'Your class' : grade}</span></button>`;
+    }).join('');
+    html += `<button class="btn ghost" id="backSchool">Back</button>`;
+    openSheet(html);
+    app().querySelectorAll('[data-room]').forEach((b) => (b.onclick = () => classSheet(+b.dataset.room)));
+    $('#backSchool').onclick = () => catCareer();
+  }
+  function classSheet(index) {
+    const ed = state.char.education;
+    const room = (ed.classes || [])[index];
+    if (!room) return classListSheet();
+    const kids = RTP.eduSystem.classmates(state.char, room.id).slice().sort((a, b) => b.pop - a.pop);
+    let html = `<h2>${room.mine ? '⭐ ' : ''}${esc(room.name)}</h2><div class="lead">${room.mine ? 'Your class. ' : ''}${kids.length} kids.</div>`;
+    html += kids.map((kid) => `<button class="choice kid" data-kid="${kid.id}" data-room="${index}"><span><b>${kid.emoji || '🙂'} ${esc(kid.name)}</b><div class="meta">${esc(kid.glabel || '')}${kid.friend ? ' · friend' : ''}</div><div class="bar looks"><i style="width:${Math.max(0, Math.min(100, kid.rel || 0))}%"></i></div></span><span class="meta">${kid.rel}</span></button>`).join('');
+    html += `<button class="btn ghost" id="backClasses">Classes</button>`;
+    openSheet(html);
+    app().querySelectorAll('[data-kid]').forEach((b) => (b.onclick = () => kidSheet(b.dataset.kid, +b.dataset.room)));
+    $('#backClasses').onclick = classListSheet;
+  }
+  function kidSheet(id, roomIndex) {
+    const kid = state.char.relationships.find((r) => r.id === id);
+    if (!kid) return classSheet(roomIndex);
+    const odds = Math.round((RTP.eduSystem.friendOdds(state, id) || 0) * 100);
+    let html = `<h2>${kid.emoji || '🙂'} ${esc(kid.name)}</h2>`;
+    html += `<div class="lead">${esc(kid.glabel || 'Classmate')}${kid.friend ? ' · friend' : ''} · pop ${kid.pop || 0}</div>`;
+    html += meter('❤️ With you', kid.rel, 'looks');
+    html += `<div class="lead">${kid.friend ? 'They already like you.' : 'Chance they want to be friends: ' + odds + '%.'}</div>`;
+    html += `<div class="tiles tiles-4">`;
+    html += `<button class="tile" data-with="hang"><b>🧃</b><span>Hang out</span></button>`;
+    html += `<button class="tile" data-with="study"><b>📚</b><span>Study</span></button>`;
+    html += `<button class="tile" data-with="gossip"><b>🗣️</b><span>Gossip</span></button>`;
+    html += `<button class="tile" data-with="compliment"><b>💐</b><span>Compliment</span></button>`;
+    if (!kid.friend) html += `<button class="tile" data-with="friend"><b>🤝</b><span>Befriend</span></button>`;
+    html += `</div><button class="btn ghost" id="backClass">Back</button>`;
+    openSheet(html);
+    app().querySelectorAll('[data-with]').forEach((b) => (b.onclick = () => {
+      actionResult(RTP.eduSystem.withKid(state, id, b.dataset.with));
+      kidSheet(id, roomIndex);
+    }));
+    $('#backClass').onclick = () => classSheet(roomIndex);
+  }
+  function clubSheet() {
+    const ch = state.char, ed = ch.education;
+    const clubs = RTP.eduSystem.clubs();
+    ed.clubs = ed.clubs || [];
+    let html = `<h2>🎭 Clubs</h2><div class="lead">Two at a time. Some want popularity. Some want what you are good at.</div>`;
+    html += clubs.map((c) => {
+      const inIt = ed.clubs.indexOf(c.id) >= 0;
+      const need = RTP.eduSystem.clubNeed(c);
+      return `<button class="choice" data-club="${c.id}" data-in="${inIt ? '1' : '0'}"><span>${c.emoji} ${esc(c.name)}</span><span class="meta">${inIt ? 'In · tap to quit' : esc(need)}</span></button>`;
+    }).join('');
+    html += `<button class="btn ghost" id="backSchool2">Back</button>`;
+    openSheet(html);
+    app().querySelectorAll('[data-club]').forEach((b) => (b.onclick = () => {
+      const r = b.dataset.in === '1' ? RTP.eduSystem.leaveClub(state, b.dataset.club) : RTP.eduSystem.joinClub(state, b.dataset.club);
+      actionResult(r);
+      clubSheet();
+    }));
+    $('#backSchool2').onclick = () => catCareer();
+  }
+  function teamSheet() {
+    const ch = state.char, ed = ch.education;
+    let html = `<h2>🏅 Teams</h2>`;
+    if (ed.team) {
+      const pack = (RTP.eduSystem.statPack && RTP.eduSystem.statPack[ed.team.id]) || [];
+      html += `<div class="list-item"><div class="li-main"><div class="li-title">${ed.team.emoji} ${esc(ed.team.name)}${ed.team.captain ? ' · Captain' : ''}</div></div></div>`;
+      html += sportMeters(pack, ed.team.stats, 'train');
+      html += `<div class="tiles tiles-4"><button class="tile danger" id="leaveTeam"><b>🚪</b><span>Quit</span></button></div>`;
+    } else {
+      html += `<div class="lead">Try out. Elementary has teams too.</div>`;
+      html += `<div class="tiles">${RTP.eduSystem.teams().map((t) => `<button class="tile" data-team="${t.id}"><b>${t.emoji}</b><span>${esc(t.name)}</span></button>`).join('')}</div>`;
+    }
+    html += `<button class="btn ghost" id="backSchool3">Back</button>`;
+    openSheet(html);
+    app().querySelectorAll('[data-team]').forEach((b) => (b.onclick = () => { actionResult(RTP.eduSystem.tryOut(state, b.dataset.team)); teamSheet(); }));
+    app().querySelectorAll('[data-train]').forEach((b) => (b.onclick = () => { actionResult(RTP.eduSystem.train(state, b.dataset.train)); teamSheet(); }));
+    const leave = $('#leaveTeam');
+    if (leave) leave.onclick = () => { actionResult(RTP.eduSystem.leaveTeam(state)); teamSheet(); };
+    $('#backSchool3').onclick = () => catCareer();
+  }
+  function offerSheet(index) {
+    const ed = state.char.education;
+    const o = (ed.offers || [])[index];
+    if (!o) return catCareer();
+    const cost = o.scholarship ? 'Scholarship. No tuition.' : o.cost ? state.char.currency + fmt(o.cost) : 'No tuition.';
+    openSheet(`<h2>🏫 ${esc(o.name)}</h2><div class="lead">${esc(o.city)}. ${esc(o.why || '')}</div><div class="lead">${esc(cost)} Switching schools means a new set of classes.</div><div class="btn-row"><button class="btn" id="takeOffer">Accept</button><button class="btn ghost" id="noOffer">No thanks</button></div>`);
+    $('#takeOffer').onclick = () => { actionResult(RTP.eduSystem.acceptOffer(state, index)); catCareer(); };
+    $('#noOffer').onclick = () => { actionResult(RTP.eduSystem.declineOffer(state, index)); catCareer(); };
   }
   function meter(label, value, kind) {
     const v = Math.max(0, Math.min(100, Math.round(value || 0)));
@@ -613,11 +714,13 @@
   function catLove() {
     const ch = state.char;
     let html = `<h2>❤️ People</h2>`;
-    const rels = ch.relationships.filter((r) => r.alive);
+    const rels = ch.relationships.filter((r) => r.alive && (r.type !== 'classmate' || r.friend));
     html += `<div class="section-title">Your People</div>`;
-    html += rels.length ? rels.map((r) => `<button class="choice" data-rel="${r.id}"><span>${relEmoji(r)} ${esc(r.name)}</span><span class="meta">${r.rel}</span></button>`).join('') : `<div class="lead">Nobody yet.</div>`;
+    html += rels.length ? rels.map((r) => `<button class="choice" data-rel="${r.id}"><span>${r.emoji && r.type === 'friend' ? r.emoji : relEmoji(r)} ${esc(r.name)}</span><span class="meta">${r.rel}</span></button>`).join('') : `<div class="lead">Nobody yet.</div>`;
+    if (ch.education && ch.education.classes && ch.education.classes.length) html += `<div class="lead">Classmates sit under School → Classes. Catch up still reaches them.</div>`;
     html += `<div class="tiles tiles-4" style="margin-top:8px">`;
     if (ch.age >= 5) html += `<button class="tile" data-a="meet"><b>👋</b><span>Meet</span></button>`;
+    if (ch.age >= 6) html += `<button class="tile" data-a="catch"><b>💬</b><span>Catch up</span></button>`;
     if (ch.age >= 14 && !E().partner(ch)) html += `<button class="tile" data-a="date"><b>💘</b><span>Date</span></button>`;
     if (E().partner(ch)) {
       html += `<button class="tile" data-a="propose"><b>💍</b><span>Propose</span></button><button class="tile" data-a="child"><b>👶</b><span>Baby</span></button>`;
@@ -628,6 +731,7 @@
     app().querySelectorAll('[data-rel]').forEach((b) => (b.onclick = () => interactSheet(b.dataset.rel)));
     const acts = {
       meet: () => { actionResult(RTP.loveSystem.meetPerson(state)); catLove(); },
+      catch: () => { actionResult(RTP.eduSystem.catchUp(state)); catLove(); },
       date: () => { const r = RTP.loveSystem.findDate(state); if (r.ok) dateSheet(r.candidate); else actionResult(r); },
       propose: () => { actionResult(RTP.loveSystem.propose(state, E().partner(ch).id)); catLove(); },
       child: () => { actionResult(RTP.loveSystem.haveChild(state)); catLove(); },
