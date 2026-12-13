@@ -542,10 +542,15 @@
       html += `<div class="list-item"><div class="li-main"><div class="li-title">🎓 ${esc(place)}</div></div></div>`;
       html += meter('📝 Grades', ed.grades, 'smarts');
       html += meter('📈 Performance', ed.effort, 'happiness');
-      if (ed.popularity != null && ed.stage !== 'university') html += meter('⭐ ' + esc(RTP.eduSystem.crowdName(ch)), ed.popularity, 'looks');
+      if (ed.popularity != null && ed.stage !== 'university') {
+        html += meter('⭐ Popularity', ed.popularity, 'looks');
+        const joined = (ed.clubs || []).map((id) => (RTP.eduSystem.clubs() || []).find((c) => c.id === id)).filter(Boolean);
+        html += `<div class="lead">${esc(RTP.eduSystem.crowdName(ch))}${joined.length ? ' · ' + joined.map((c) => c.emoji + ' ' + esc(c.name)).join(' · ') : ''}</div>`;
+      }
       html += `<div class="tiles tiles-4">`;
       html += `<button class="tile" data-s="study"><b>📚</b><span>Study</span></button>`;
       if (ed.classes && ed.classes.length) html += `<button class="tile" data-s="classes"><b>🏫</b><span>Classes</span></button>`;
+      if (ed.stage !== 'university') html += `<button class="tile" data-s="social"><b>👑</b><span>Social</span></button>`;
       if (ed.stage !== 'university') html += `<button class="tile" data-s="clubs"><b>🎭</b><span>Clubs</span></button>`;
       if (ch.age >= 6 && ch.age <= 22 && ed.stage !== 'university') html += `<button class="tile" data-s="teams"><b>🏅</b><span>Teams</span></button>`;
       html += `<button class="tile danger" data-s="drop"><b>🏃</b><span>Drop out</span></button>`;
@@ -571,6 +576,7 @@
       drop: () => RTP.eduSystem.dropOut(state),
       uni: () => RTP.eduSystem.enrollUniversity(state, RTP.rng.pick((RTP.data.majors) || [{ field: 'Business', degree: "Bachelor's in Business" }, { field: 'Medicine', degree: 'Pre-Med Degree' }, { field: 'Law', degree: 'Pre-Law Degree' }, { field: 'Engineering', degree: "Bachelor's in Engineering" }, { field: 'Arts', degree: "Bachelor's in Arts" }])),
       classes: () => { classListSheet(); return null; },
+      social: () => { socialSheet(); return null; },
       clubs: () => { clubSheet(); return null; },
       teams: () => { teamSheet(); return null; }
     };
@@ -630,11 +636,30 @@
     }));
     $('#backClass').onclick = () => classSheet(roomIndex);
   }
+  function socialSheet() {
+    const ch = state.char, ed = ch.education;
+    const crowds = RTP.eduSystem.crowds ? RTP.eduSystem.crowds() : [];
+    let html = `<h2>👑 Social</h2><div class="lead">Your crowd. One at a time. Clubs are separate.</div>`;
+    html += `<div class="lead">You are ${esc(RTP.eduSystem.crowdName(ch))}.</div>`;
+    html += crowds.map((g) => {
+      const label = RTP.eduSystem.crowdLabel ? RTP.eduSystem.crowdLabel(ch, g) : g.label;
+      const mine = ed.crowd === g.id;
+      const need = RTP.eduSystem.crowdNeed ? RTP.eduSystem.crowdNeed(g) : '';
+      return `<button class="choice" data-crowd="${g.id}"><span>${g.emoji} ${esc(label)}</span><span class="meta">${mine ? 'Your crowd' : esc(need)}</span></button>`;
+    }).join('');
+    html += `<button class="btn ghost" id="backSocial">Back</button>`;
+    openSheet(html);
+    app().querySelectorAll('[data-crowd]').forEach((b) => (b.onclick = () => {
+      actionResult(RTP.eduSystem.joinCrowd(state, b.dataset.crowd));
+      socialSheet();
+    }));
+    $('#backSocial').onclick = () => catCareer();
+  }
   function clubSheet() {
     const ch = state.char, ed = ch.education;
     const clubs = RTP.eduSystem.clubs();
     ed.clubs = ed.clubs || [];
-    let html = `<h2>🎭 Clubs</h2><div class="lead">Two at a time. Some want popularity. Some want what you are good at.</div>`;
+    let html = `<h2>🎭 Clubs</h2><div class="lead">After school. Two at a time. This is not your crowd.</div>`;
     html += clubs.map((c) => {
       const inIt = ed.clubs.indexOf(c.id) >= 0;
       const need = RTP.eduSystem.clubNeed(c);

@@ -679,22 +679,86 @@
   }
 
   const GROUPS = [
-    { id: 'queen', label: 'Queen bee', emoji: '👑', w: 1, pop: [82, 98] },
-    { id: 'popular', label: 'Popular', emoji: '✨', w: 3, pop: [66, 88] },
-    { id: 'jock', label: 'Jock', emoji: '🏅', w: 3, pop: [48, 78] },
-    { id: 'brain', label: 'Brain', emoji: '🧠', w: 3, pop: [28, 58] },
-    { id: 'quiet', label: 'Quiet', emoji: '🤫', w: 4, pop: [8, 36] },
-    { id: 'bully', label: 'Bully', emoji: '😈', w: 2, pop: [40, 72] },
-    { id: 'regular', label: 'Regular', emoji: '🙂', w: 6, pop: [22, 55] }
+    { id: 'queen', label: 'Queen bee', emoji: '👑', w: 1, pop: [82, 98], bar: 66, need: { looks: 62, pop: 70 } },
+    { id: 'popular', label: 'Popular', emoji: '✨', w: 3, pop: [66, 88], bar: 54, need: { looks: 48, pop: 52 } },
+    { id: 'jock', label: 'Jock', emoji: '🏅', w: 3, pop: [48, 78], bar: 54, need: { health: 58 } },
+    { id: 'brain', label: 'Brain', emoji: '🧠', w: 3, pop: [28, 58], bar: 56, need: { smarts: 62 } },
+    { id: 'quiet', label: 'Quiet', emoji: '🤫', w: 4, pop: [8, 36], need: {} },
+    { id: 'bully', label: 'Bully', emoji: '😈', w: 2, pop: [40, 72], bar: 16, need: { mean: 1 } },
+    { id: 'regular', label: 'Regular', emoji: '🙂', w: 6, pop: [22, 55], need: {} }
   ];
 
+  function groupById(id) { return GROUPS.find((g) => g.id === id); }
+  function crowdLabel(ch, g) {
+    if (!g) return 'Regular';
+    if (g.id === 'queen' && ch.sex !== 'female') return 'Top of the school';
+    return g.label;
+  }
+  function ensureCrowd(ch) {
+    const ed = ch && ch.education;
+    if (!ed) return;
+    if (ed.crowd && groupById(ed.crowd)) return;
+    const p = ed.popularity || 0;
+    if (p >= 88 && ch.sex === 'female') ed.crowd = 'queen';
+    else if (p >= 70) ed.crowd = 'popular';
+    else if (p < 18) ed.crowd = 'quiet';
+    else ed.crowd = 'regular';
+  }
   function crowdName(ch) {
-    const p = (ch.education && ch.education.popularity) || 0;
-    if (p >= 88) return ch.sex === 'female' ? 'Queen bee' : 'Top of the school';
-    if (p >= 70) return 'Popular';
-    if (p >= 45) return 'Known';
-    if (p >= 25) return 'Regular';
-    return 'Loner';
+    ensureCrowd(ch);
+    const g = groupById(ch.education && ch.education.crowd) || groupById('regular');
+    return g.emoji + ' ' + crowdLabel(ch, g);
+  }
+  function crowdNeedText(g) {
+    if (!g || g.id === 'regular' || g.id === 'quiet') return 'Anyone can hang here';
+    if (g.id === 'bully') return 'Low karma';
+    const n = g.need || {};
+    const bits = [];
+    if (n.looks) bits.push('looks ' + n.looks);
+    if (n.pop) bits.push('pop ' + n.pop);
+    if (n.health) bits.push('athleticism ' + n.health);
+    if (n.smarts) bits.push('smarts ' + n.smarts);
+    return bits.join(' · ');
+  }
+  function crowdRoll(ch, g) {
+    const ed = ch.education || {};
+    const n = g.need || {};
+    if (g.id === 'bully') return (28 - ch.stats.karma) + rng().int(-8, 10);
+    const parts = [];
+    if (n.looks) parts.push(ch.stats.looks || 0);
+    if (n.pop) parts.push(ed.popularity || 0);
+    if (n.health) parts.push((ch.stats.health || 0) + (roster(ch).some((t) => t.stat === 'health') ? 8 : 0));
+    if (n.smarts) parts.push(Math.round((ch.stats.smarts || 0) * 0.7 + (ed.grades || 50) * 0.3));
+    const base = parts.length ? parts.reduce((a, b) => a + b, 0) / parts.length : 40;
+    return base + rng().int(-12, 10);
+  }
+  function crowdFits(ch, g) {
+    if (!g || g.id === 'regular' || g.id === 'quiet') return true;
+    const ed = ch.education || {};
+    const n = g.need || {};
+    if (g.id === 'bully') return ch.stats.karma <= 30;
+    if (n.looks && ch.stats.looks < n.looks - 18) return false;
+    if (n.pop && (ed.popularity || 0) < n.pop - 18) return false;
+    if (n.health && ch.stats.health < n.health - 18) return false;
+    if (n.smarts && ch.stats.smarts < n.smarts - 18) return false;
+    return true;
+  }
+  function joinCrowd(state, id) {
+    const ch = state.char, ed = ch.education;
+    if (!ed || !ed.inSchool) return { ok: false, text: 'You are not in school.' };
+    ensureCrowd(ch);
+    const g = groupById(id);
+    if (!g) return { ok: false, text: 'That crowd is gone.' };
+    const label = crowdLabel(ch, g);
+    if (ed.crowd === id) return { ok: false, text: 'You already hang with ' + label + '.' };
+    if (g.id !== 'regular' && g.id !== 'quiet' && crowdRoll(ch, g) < (g.bar || 56)) {
+      return { ok: false, text: g.emoji + ' ' + label + ' shut you out. They wanted ' + crowdNeedText(g) + '.' };
+    }
+    ed.crowd = g.id;
+    if (g.id === 'queen') ed.popularity = clamp((ed.popularity || 0) + 6, 0, 100);
+    else if (g.id === 'popular') ed.popularity = clamp((ed.popularity || 0) + 4, 0, 100);
+    else if (g.id === 'quiet') ed.popularity = clamp((ed.popularity || 0) - 4, 0, 100);
+    return { ok: true, text: g.emoji + ' Your crowd is now ' + label + '.' };
   }
   function classmatesOf(ch, classId) {
     return (ch.relationships || []).filter((r) => r.alive && r.type === 'classmate' && (!classId || r.classId === classId));
@@ -813,6 +877,7 @@
     }
     if (!ed.schoolName) ed.schoolName = localSchoolName(ch, ed.stage);
     if (ed.popularity == null) ed.popularity = clamp(Math.round((ch.stats.looks || 50) * 0.45 + (ch.stats.happiness || 50) * 0.2), 8, 82);
+    if (ed.clubs) ed.clubs = ed.clubs.filter((id) => clubById(id));
     const key = ed.stage + '|' + ed.schoolName;
     if (ed.classKey !== key || !ed.classes || !ed.classes.length || !classmatesOf(ch).length) {
       const kept = retireClassmates(ch);
@@ -820,10 +885,12 @@
       ed._teamSchool = ed.schoolName;
       ed.classKey = key;
       ed.clubs = [];
+      ed.crowd = null;
       const queen = buildClasses(state);
       ed.queen = queen;
       if (kept) { /* friends from the last school stay in People */ }
     }
+    ensureCrowd(ch);
     if (ed.stage === 'high' && ch.age >= 14 && ch.age <= 16 && ed.offerAge !== ch.age && !(ch.criminal && ch.criminal.inPrison)) rollOffers(state);
   }
   function socialYear(state, yearLog) {
@@ -836,12 +903,29 @@
     const pals = classmatesOf(ch).filter((r) => r.friend && r.pop >= 70);
     d += Math.min(3, pals.length);
     ed.popularity = clamp((ed.popularity || 30) + d, 0, 100);
-    (ed.clubs || []).forEach((id) => {
+    ed.clubs = (ed.clubs || []).filter((id) => clubById(id));
+    ed.clubs.forEach((id) => {
       const c = clubById(id);
       if (!c) return;
       if (c.stat === 'karma') ch.stats.karma = clamp(ch.stats.karma + 1, -100, 100);
       else if (c.stat && ch.stats[c.stat] != null) ch.stats[c.stat] = clamp(ch.stats[c.stat] + 1, 0, 100);
     });
+    ensureCrowd(ch);
+    const mine = groupById(ed.crowd);
+    if (mine && !crowdFits(ch, mine) && rng().chance(0.45)) {
+      yearLog.push({ text: mine.emoji + ' ' + crowdLabel(ch, mine) + ' dropped you. You are regular now.', type: 'school' });
+      ed.crowd = 'regular';
+    } else if (mine && mine.id === 'brain') {
+      ed.grades = clamp((ed.grades || 50) + 1, 0, 100);
+    } else if (mine && mine.id === 'jock') {
+      ed.popularity = clamp(ed.popularity + (roster(ch).length ? 2 : -1), 0, 100);
+    } else if (mine && (mine.id === 'queen' || mine.id === 'popular') && ch.stats.looks >= 60) {
+      ed.popularity = clamp(ed.popularity + 2, 0, 100);
+    } else if (mine && mine.id === 'quiet') {
+      ch.stats.happiness = clamp(ch.stats.happiness + 1, 0, 100);
+    } else if (mine && mine.id === 'bully') {
+      ch.stats.karma = clamp(ch.stats.karma - 1, -100, 100);
+    }
     const kids = classmatesOf(ch);
     const queen = kids.find((r) => r.group === 'queen');
     const bully = kids.find((r) => r.group === 'bully');
@@ -921,6 +1005,7 @@
     else if (kid.group === 'quiet' || kid.group === 'brain') p += 0.16;
     if (kid.likes && ch.stats[kid.likes] >= 65) p += 0.14;
     if (kid.group === 'queen' && pop >= 80) p += 0.35;
+    if (kid.group && ch.education && kid.group === ch.education.crowd) p += 0.2;
     if (kid.group === 'popular' && pop >= 60) p += 0.2;
     return clamp(p, 0.04, 0.94);
   }
@@ -1046,6 +1131,10 @@
     return { ok: true, text: 'Caught up with ' + yes + '. ' + no + ' were not interested.' + tail };
   }
   eduSystem.clubNeed = clubNeedText;
+  eduSystem.crowds = () => GROUPS;
+  eduSystem.crowdNeed = crowdNeedText;
+  eduSystem.crowdLabel = crowdLabel;
+  eduSystem.joinCrowd = joinCrowd;
   eduSystem.clubOk = (ch, id) => { const c = clubById(id); return c ? clubOk(ch, c) : false; };
   eduSystem.gradeName = gradeName;
 

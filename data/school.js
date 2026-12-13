@@ -17,10 +17,8 @@
     { id: 'drama', name: 'Drama', emoji: '🎭', stat: 'looks', pop: 3, need: { looks: 38 } },
     { id: 'dance', name: 'Dance', emoji: '💃', stat: 'looks', pop: 3, need: { looks: 42 } },
     { id: 'photo', name: 'Photo', emoji: '📸', stat: 'looks', pop: 2, need: { looks: 32 } },
-    { id: 'yearbook', name: 'Yearbook', emoji: '📷', stat: 'happiness', pop: 3, need: { pop: 30 } },
-    { id: 'council', name: 'Student Council', emoji: '🗳️', stat: 'smarts', pop: 4, need: { pop: 45 } },
-    { id: 'inner', name: 'Inner Circle', emoji: '✨', stat: 'looks', pop: 5, need: { pop: 70 } },
-    { id: 'court', name: 'Queen Bee Court', emoji: '👑', stat: 'looks', pop: 6, need: { pop: 82, looks: 55 } },
+    { id: 'yearbook', name: 'Yearbook', emoji: '📷', stat: 'happiness', pop: 2 },
+    { id: 'council', name: 'Student Council', emoji: '🗳️', stat: 'smarts', pop: 2, need: { smarts: 48 } },
     { id: 'invest', name: 'Investing', emoji: '📈', stat: 'smarts', pop: 1, need: { smarts: 50, minAge: 14 } },
     { id: 'volunteer', name: 'Volunteers', emoji: '🤝', stat: 'karma', pop: 2, need: { karma: 5 } }
   ];
