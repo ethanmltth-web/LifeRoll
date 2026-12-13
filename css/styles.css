@@ -175,6 +175,10 @@ button { font-family: inherit; cursor: pointer; border: none; color: inherit; }
   display: flex; align-items: center; justify-content: center; color: var(--gold);
 }
 .sheet.scenario { border-top: 3px solid var(--gold-2); }
+.sheet.scenario.rare { border-top-color: #f5c45e; box-shadow: 0 -12px 32px rgba(245, 196, 94, 0.28); }
+.sheet.scenario.legend { border-top-color: #c8a3ff; box-shadow: 0 -16px 42px rgba(163, 113, 247, 0.42); }
+.rare-tag { display: inline-block; font-size: 0.68rem; font-weight: 800; letter-spacing: 0.08em; text-transform: uppercase; color: #2a1d00; background: linear-gradient(90deg, #f5c45e, #ffe08a); border-radius: 999px; padding: 3px 8px; margin-bottom: 8px; }
+.rare-tag.legend { background: linear-gradient(90deg, #c8a3ff, #f5c45e); }
 .moment {
   position: absolute; top: 0; left: 0; right: 0; z-index: 80; text-align: center;
   font-weight: 800; letter-spacing: 0.08em; text-transform: uppercase;

@@ -359,7 +359,7 @@
     const ch = state.char;
     const team = ch.education && ch.education.team;
     const role = ch.job ? ((ch.job.emoji || '💼') + ' ' + ch.job.title) : (team ? team.emoji + ' ' + team.name : (ch.education.inSchool ? '🎓 ' + ch.education.schoolType : 'Free'));
-    const bits = [ch.age + ' · ' + role, ch.city || ''];
+    const bits = [ch.age + ' · ' + (ch.mark ? ch.mark + ' · ' : '') + role, ch.city || ''];
     if (ch.flags && ch.flags.license) bits.push('🚗');
     if (state.settings && state.settings.chaos === 'unhinged') bits.push('🌪️');
     $('#subline').textContent = bits.join(' ');
@@ -441,12 +441,18 @@
   function presentNextEvent() {
     if (!eventQueue.length) { if (!state.char.alive) showDeath(); return; }
     const ev = eventQueue.shift();
+    const rare = ev.rare === 'legend' ? 'legend' : ev.rare === 'rare' ? 'rare' : '';
+    const tag = rare === 'legend' ? '<div class="rare-tag legend">Once in a life</div>' : rare === 'rare' ? '<div class="rare-tag">Rare</div>' : '';
+    const stamp = rare === 'legend' ? 'Once in a life' : rare === 'rare' ? 'Rare' : (ev._pct ? ev._pct + '%' : '1–4');
     openSheet(`
+      ${tag}
       <h2>${ev.emoji || eventIcon(ev)} ${esc(ev.title || 'This Year')}</h2>
       <div class="lead">${esc(E().resolveText(state, ev.text))}</div>
       <div id="choices"></div>
-      <div class="fineprint">${ev._pct ? ev._pct + '%' : '1–4'}</div>
-    `, { dismissable: false, scenario: true });
+      <div class="fineprint">${stamp}</div>
+    `, { dismissable: false, scenario: true, rare: rare });
+    if (rare === 'legend') banner('Once in a life', 'ribbon');
+    else if (rare) banner('Rare', '');
     const cbox = $('#choices');
     ev.choices.forEach((ch, i) => {
       const b = document.createElement('button');
@@ -977,7 +983,7 @@
     closeSheet();
     const ov = document.createElement('div');
     ov.className = 'overlay'; ov.id = 'overlay';
-    ov.innerHTML = `<div class="sheet${opts.scenario ? ' scenario' : ''}"><div class="grip"></div>${html}</div>`;
+    ov.innerHTML = `<div class="sheet${opts.scenario ? ' scenario' : ''}${opts.rare ? ' ' + opts.rare : ''}"><div class="grip"></div>${html}</div>`;
     app().appendChild(ov);
     if (opts.dismissable !== false) ov.onclick = (e) => { if (e.target === ov) closeSheet(); };
   }

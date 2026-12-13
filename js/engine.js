@@ -433,6 +433,10 @@
     // ---- statecraft: resolve any active wars (heads of state) ----
     if (RTP.statecraftSystem && state.world) RTP.statecraftSystem.warTick(state, yearLog);
 
+    // ---- the year gets a mood, and someone in your life does something ----
+    if (ch.alive) yearMood(state, yearLog);
+    if (ch.alive) peopleYear(state, yearLog);
+
     // ---- percent rolls: each possible beat has its own chance this year ----
     if (ch.alive) rollYearChances(state, yearLog);
 
@@ -630,6 +634,7 @@
     // Every eligible event rolls its own percent. Narrative hits apply now.
     // Interactive hits go to the UI with the chance still attached.
     const rng = RTP.rng;
+    const ch = state.char;
     const pool = eligibleEvents(state);
     const interactive = [];
     const unhinged = !!(state.settings && state.settings.chaos === 'unhinged');
@@ -655,8 +660,143 @@
         yearLog.push({ text: icon + line, type: e.type || 'event', pct: pct });
       }
     });
-    const cards = interactive.length ? interactive : [yearCard(state)];
+    const spark = pickSpark(state);
+    let cards;
+    if (spark && spark.rare === 'legend') cards = [spark];
+    else if (spark) cards = [spark].concat(interactive).slice(0, cap);
+    else cards = interactive.length ? interactive : [yearCard(state)];
+    if (spark) {
+      ch.cooldown = ch.cooldown || {};
+      ch.flags = ch.flags || {};
+      ch.cooldown['spark_' + spark.id] = ch.age + (spark.rare === 'rare' ? 14 : 6);
+      if (spark.once) ch.flags['spark_' + spark.id] = true;
+    }
     emit('events', { state, events: cards });
+  }
+
+  function yearMood(state, yearLog) {
+    const ch = state.char;
+    const rng = RTP.rng;
+    ch._lucky = 0;
+    if (ch.criminal && ch.criminal.inPrison) return;
+    if (!rng.chance(0.08)) return;
+    if (rng.chance(0.55)) {
+      ch._lucky = 1;
+      ch.stats.happiness = clamp(ch.stats.happiness + 3, 0, 100);
+      yearLog.push({ text: '✨ This year feels lucky.', type: 'legacy' });
+    } else {
+      ch._lucky = -1;
+      ch.stats.happiness = clamp(ch.stats.happiness - 2, 0, 100);
+      yearLog.push({ text: '🌧️ This year feels unlucky.', type: 'event' });
+    }
+  }
+
+  function peopleYear(state, yearLog) {
+    const ch = state.char;
+    const rng = RTP.rng;
+    if (ch.criminal && ch.criminal.inPrison) return;
+    const alive = (ch.relationships || []).filter((r) => r.alive);
+    if (!alive.length || !rng.chance(0.62)) return;
+    const r = rng.pick(alive);
+    const who = r.name;
+    const scenes = [
+      function () { const n = rng.int(10, 90); addMoney(state, n); changeRel(ch, r, 4); return '💌 ' + who + ' sent you ' + ch.currency + fmt(n) + ' for no reason.'; },
+      function () { changeRel(ch, r, -8); ch.stats.happiness = clamp(ch.stats.happiness - 2, 0, 100); return '📵 ' + who + ' is hurt you never called.'; },
+      function () { changeRel(ch, r, 6); ch.stats.happiness = clamp(ch.stats.happiness + 3, 0, 100); return '📣 ' + who + ' told people you were doing great.'; },
+      function () { changeRel(ch, r, 5); return '😂 You and ' + who + ' laughed until it hurt.'; },
+      function () { changeRel(ch, r, -4); return '📦 ' + who + ' is moving away.'; },
+      function () { changeRel(ch, r, 7); ch.stats.karma = clamp(ch.stats.karma + 1, -100, 100); return '🛟 ' + who + ' covered for you.'; },
+      function () { changeRel(ch, r, 3); return '🎂 ' + who + ' remembered something small you said.'; },
+      function () { changeRel(ch, r, -5); ch.stats.happiness = clamp(ch.stats.happiness - 2, 0, 100); return '🗯️ ' + who + ' brought up an old fight.'; }
+    ];
+    yearLog.push({ text: rng.pick(scenes)(), type: 'family' });
+  }
+
+  function sparkOk(state, s) {
+    const ch = state.char;
+    if (ch.age < (s.min || 0) || ch.age > (s.max == null ? 120 : s.max)) return false;
+    if (s.once && ch.flags && ch.flags['spark_' + s.id]) return false;
+    const cool = (ch.cooldown || {})['spark_' + s.id];
+    if (cool != null && ch.age < cool) return false;
+    const prison = !!(ch.criminal && ch.criminal.inPrison);
+    if (s.prison) return prison;
+    if (prison) return false;
+    if (s.school && !(ch.education && ch.education.inSchool)) return false;
+    if (s.job && !ch.job) return false;
+    if (s.team && !(ch.education && ch.education.team)) return false;
+    if (s.partner && !partner(ch)) return false;
+    return true;
+  }
+
+  function pickSpark(state) {
+    const rng = RTP.rng;
+    const all = (data().sparks || []).filter((s) => sparkOk(state, s));
+    if (!all.length) return null;
+    const wild = !!(state.settings && state.settings.chaos === 'unhinged');
+    const legends = all.filter((s) => s.rare === 'legend');
+    const rares = all.filter((s) => s.rare === 'rare');
+    const commons = all.filter((s) => !s.rare);
+    let picked = null;
+    if (legends.length && rng.chance(wild ? 0.1 : 0.055)) picked = rng.pick(legends);
+    else if (rares.length && rng.chance(wild ? 0.34 : 0.2)) picked = rng.pick(rares);
+    else if (commons.length && rng.chance(wild ? 0.72 : 0.42)) picked = rng.pick(commons);
+    if (!picked) return null;
+    return {
+      id: picked.id, title: picked.title, emoji: picked.emoji, text: picked.text,
+      type: picked.type || 'event', choices: picked.choices, rare: picked.rare, once: picked.once
+    };
+  }
+
+  function maybeTwist(state) {
+    const ch = state.char;
+    const rng = RTP.rng;
+    if (!ch.alive) return '';
+    let p = 0.22;
+    if (ch._lucky) p = 0.4;
+    if (state.settings && state.settings.chaos === 'unhinged') p += 0.12;
+    if (!rng.chance(Math.min(0.7, p))) return '';
+    const good = [
+      function () { const n = rng.int(25, 220); addMoney(state, n); return 'You found ' + ch.currency + fmt(n) + ' right after.'; },
+      function () { ch.stats.happiness = clamp(ch.stats.happiness + 3, 0, 100); return 'You cannot stop smiling about it.'; },
+      function () { addFame(state, 2); return 'Someone filmed it.'; },
+      function () {
+        const alive = (ch.relationships || []).filter((r) => r.alive);
+        if (!alive.length) return '';
+        const r = rng.pick(alive);
+        changeRel(ch, r, 8);
+        return r.name + ' heard and is proud.';
+      }
+    ];
+    const bad = [
+      function () { ch.stats.happiness = clamp(ch.stats.happiness - 3, 0, 100); return 'It ended up in the group chat.'; },
+      function () { ch.stats.health = clamp(ch.stats.health - 2, 0, 100); return 'You tripped on the way out.'; },
+      function () {
+        const n = Math.min(Math.max(0, ch.money), rng.int(10, 80));
+        addMoney(state, -n);
+        return n ? 'It cost you an extra ' + ch.currency + fmt(n) + '.' : 'Your pockets were already empty.';
+      },
+      function () {
+        const alive = (ch.relationships || []).filter((r) => r.alive);
+        if (!alive.length) return '';
+        const r = rng.pick(alive);
+        changeRel(ch, r, -6);
+        return r.name + ' heard and is not impressed.';
+      }
+    ];
+    let pool = good.concat(bad);
+    if (ch._lucky === 1) pool = good;
+    if (ch._lucky === -1) pool = bad;
+    return rng.pick(pool)() || '';
+  }
+
+  function applyCashRange(state, src, eff) {
+    if (!src || !src.cash) return eff;
+    const ch = state.char;
+    let n = RTP.rng.int(src.cash[0], src.cash[1]);
+    if (n < 0) n = -Math.min(Math.max(0, ch.money), -n);
+    const next = Object.assign({}, eff || {});
+    next.money = (next.money || 0) + n;
+    return next;
   }
 
   function applyChoiceExtras(state, src) {
@@ -671,6 +811,11 @@
       if (src.job.extra && ch.job.extra) ch.job.extra.value = clamp(ch.job.extra.value + src.job.extra, 0, 100);
     }
     if (src.sport) bumpSport(ch, src.sport);
+    if (src.mark) ch.mark = src.mark;
+    if (src.rel != null) {
+      const alive = (ch.relationships || []).filter((r) => r.alive);
+      if (alive.length) changeRel(ch, RTP.rng.pick(alive), src.rel);
+    }
   }
 
   function bumpSport(ch, sport) {
@@ -788,13 +933,21 @@
     let extra = choice;
     if (choice.outcomes && choice.outcomes.length) {
       const o = RTP.rng.weighted(choice.outcomes, (x) => x.w || 1);
-      eff = o.eff;
+      eff = o.eff ? Object.assign({}, o.eff) : null;
       outcomeText = o.text || outcomeText;
-      if (o.school || o.job || o.sport) extra = o;
+      extra = o;
     }
+    eff = applyCashRange(state, extra, eff);
     if (eff) applyEffect(state, eff, { cause: event.cause });
     applyChoiceExtras(state, extra);
     log(state, resolveText(state, outcomeText), event.type || 'event');
+    if (state.char.alive && !(event && event.rare === 'legend')) {
+      const twist = maybeTwist(state);
+      if (twist) {
+        log(state, '🎲 ' + resolveText(state, twist), 'event');
+        outcomeText = outcomeText + ' ' + twist;
+      }
+    }
     save(state);
     emit('state', state);
     return outcomeText;
