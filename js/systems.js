@@ -193,6 +193,7 @@
       ensureJobBars(ch);
       if (isSportJob(ch.job)) fillJobSport(ch.job, clamp(Math.round(ch.stats.health * 0.4 + 15), 20, 70));
       ch.salary = ch.job.salary;
+      buildCrew(state);
       return { ok: true, text: `Hired as ${base.title} at ${ch.job.company} for ${ch.currency}${fmt(ch.job.salary)}/yr!` };
     },
     yearly(state) {
@@ -202,6 +203,17 @@
       j.performance = clamp(j.performance + rng().int(-4, 2), 0, 100);
       if (j.extra && !isSportJob(j)) j.extra.value = clamp(j.extra.value + rng().int(-3, 2), 0, 100);
       if (j.sportStats) Object.keys(j.sportStats).forEach((k) => { j.sportStats[k] = clamp(j.sportStats[k] + rng().int(-2, 1), 0, 100); });
+      buildCrew(state);
+      coworkersOf(ch).forEach((c) => {
+        if (c.salary) {
+          c.salary = Math.round(c.salary * (1 + rng().int(-1, 3) / 100));
+          c.rich = richFromPay(c.salary);
+        }
+        if (c.role === 'Boss') {
+          const d = j.performance >= 70 ? rng().int(1, 3) : j.performance < 40 ? -rng().int(1, 4) : rng().int(-1, 1);
+          c.rel = clamp(c.rel + d, 0, 100);
+        }
+      });
     },
     train(state, key) {
       const ch = state.char, j = ch.job;
@@ -252,10 +264,95 @@
     },
     quit(state) {
       if (!state.char.job) return { ok: false, text: 'You are unemployed.' };
-      const t = state.char.job.title; state.char.job = null; state.char.salary = 0;
+      const t = state.char.job.title;
+      retireCrew(state.char);
+      state.char.job = null; state.char.salary = 0;
       return { ok: true, text: `You quit your job as ${t}.` };
-    }
+    },
+    crew(state) { return buildCrew(state); },
+    ensureFace: ensureFace,
+    richWord: richWord
   };
+  function faceFor(groupId) {
+    const g = groupId || 'regular';
+    let looks = rng().int(28, 78);
+    let smarts = rng().int(28, 78);
+    let rich = rng().int(12, 78);
+    if (g === 'queen' || g === 'popular') { looks = rng().int(70, 98); rich = rng().int(48, 96); }
+    else if (g === 'brain') { smarts = rng().int(74, 99); looks = rng().int(22, 68); }
+    else if (g === 'jock') { looks = rng().int(48, 90); smarts = rng().int(24, 66); }
+    else if (g === 'quiet') { looks = rng().int(18, 60); smarts = rng().int(42, 86); rich = rng().int(8, 55); }
+    else if (g === 'bully') { looks = rng().int(22, 68); smarts = rng().int(16, 52); rich = rng().int(8, 48); }
+    return { looks: looks, smarts: smarts, rich: rich };
+  }
+  function richWord(n) {
+    n = n || 0;
+    if (n < 20) return 'Broke';
+    if (n < 40) return 'Getting by';
+    if (n < 60) return 'Comfortable';
+    if (n < 80) return 'Rich';
+    return 'Loaded';
+  }
+  function richFromPay(salary) {
+    return clamp(Math.round(Math.log(Math.max(1000, salary)) / Math.log(10) * 22 - 48), 4, 99);
+  }
+  function ensureFace(r) {
+    if (!r) return r;
+    const tracked = r.type === 'classmate' || r.type === 'coworker' || r.type === 'partner' || r.type === 'ex' || r.group || r.role;
+    if (!tracked) return r;
+    if (r.looks == null || r.smarts == null || r.rich == null) {
+      const face = faceFor(r.group || (r.role === 'Boss' ? 'popular' : 'regular'));
+      if (r.looks == null) r.looks = face.looks;
+      if (r.smarts == null) r.smarts = face.smarts;
+      if (r.rich == null) r.rich = r.salary ? richFromPay(r.salary) : face.rich;
+    }
+    return r;
+  }
+  function coworkersOf(ch) {
+    const j = ch.job;
+    if (!j) return [];
+    const tag = (j.company || '') + '|' + (j.id || '');
+    return (ch.relationships || []).filter((r) => r.alive && r.type === 'coworker' && r.crew === tag);
+  }
+  function retireCrew(ch) {
+    ch.relationships = (ch.relationships || []).filter((r) => {
+      if (r.type !== 'coworker') return true;
+      if ((r.rel || 0) >= 55) { r.type = 'friend'; return true; }
+      return false;
+    });
+    ch.jobCrew = '';
+  }
+  function buildCrew(state) {
+    const ch = state.char, j = ch.job;
+    if (!j) return [];
+    const tag = (j.company || '') + '|' + (j.id || '');
+    const have = coworkersOf(ch);
+    if (have.length) { ch.jobCrew = tag; have.forEach(ensureFace); return have; }
+    retireCrew(ch);
+    const used = new Set((ch.relationships || []).map((r) => r.name));
+    const roles = [
+      { role: 'Boss', boss: true },
+      { role: 'Coworker' },
+      { role: 'Coworker' },
+      { role: 'Coworker' },
+      { role: 'New hire' }
+    ];
+    roles.forEach((role) => {
+      const who = personName(ch, used);
+      const face = faceFor(role.boss ? 'popular' : 'regular');
+      if (role.boss) { face.smarts = rng().int(58, 94); face.rich = rng().int(62, 96); }
+      const pay = Math.round((j.salary || 20000) * (role.boss ? (1.35 + rng().f() * 0.85) : (0.55 + rng().f() * 0.75)));
+      E().addRelationship(ch, {
+        type: 'coworker', name: who.name, sex: who.sex,
+        age: clamp(ch.age + rng().int(role.boss ? 6 : -4, role.boss ? 20 : 14), 16, 68),
+        rel: rng().int(role.boss ? 22 : 18, role.boss ? 52 : 62),
+        looks: face.looks, smarts: face.smarts, rich: richFromPay(Math.max(1000, pay)),
+        salary: Math.max(1000, pay), role: role.role, crew: tag, emoji: role.boss ? '🧑‍💼' : '💼'
+      });
+    });
+    ch.jobCrew = tag;
+    return coworkersOf(ch);
+  }
   function jobSalary(j) {
     const lo = j.salaryMin || 20000, hi = j.salaryMax || lo * 1.6;
     return Math.round(rng().int(lo, hi) / 500) * 500;
@@ -480,10 +577,12 @@
       const group = pickGroup(false);
       const who = personName(ch, used);
       const pop = rng().int(group.pop[0], group.pop[1]);
+      const face = faceFor(group.id);
       E().addRelationship(ch, {
         type: 'classmate', name: who.name, sex: who.sex, age: clamp(ch.age + rng().int(-2, 4), 18, 40),
         rel: rng().int(8, 36), classId: room.id, group: group.id, glabel: group.label, emoji: group.emoji,
-        pop: pop, likes: rng().pick(['smarts', 'looks', 'health', 'karma']), friend: false, into: attractionOf(who.sex)
+        pop: pop, likes: rng().pick(['smarts', 'looks', 'health', 'karma']), friend: false, into: attractionOf(who.sex),
+        looks: face.looks, smarts: face.smarts, rich: face.rich
       });
     }
   }
@@ -1183,10 +1282,12 @@
         const who = personName(ch, used, group.id === 'queen' ? 'female' : null);
         const pop = rng().int(group.pop[0], group.pop[1]);
         const likes = rng().pick(['smarts', 'looks', 'health', 'karma']);
+        const face = faceFor(group.id);
         const kid = E().addRelationship(ch, {
           type: 'classmate', name: who.name, sex: who.sex, age: ch.age + rng().int(-1, 1),
           rel: rng().int(8, 36), classId: room.id, group: group.id, glabel: group.label, emoji: group.emoji,
-          pop: pop, likes: likes, friend: false, into: attractionOf(who.sex)
+          pop: pop, likes: likes, friend: false, into: attractionOf(who.sex),
+          looks: face.looks, smarts: face.smarts, rich: face.rich
         });
         kid.age = Math.max(5, kid.age);
       }

@@ -521,6 +521,11 @@
           <button class="tile" data-a="promote"><b>📈</b><span>Promote</span></button>
           <button class="tile danger" data-a="quit"><b>🚪</b><span>Quit</span></button>
         </div>`;
+      const crew = RTP.careerSystem.crew ? RTP.careerSystem.crew(state) : [];
+      if (crew.length) {
+        html += `<div class="section-title">Office</div>`;
+        html += crew.map((c) => `<button class="choice kid" data-crew="${c.id}"><span><b>${c.emoji || '💼'} ${esc(c.name)}</b><div class="meta">${esc(sexLabel(c.sex))} · ${esc(c.role || 'Coworker')}</div><div class="meta">👀 ${c.looks} · 🧠 ${c.smarts} · 💰 ${esc(richWord(c.rich))}</div></span><span class="meta">${c.rel}</span></button>`).join('');
+      }
     }
     html += `<div class="section-title">Jobs</div><div id="jobs"></div>`;
     openSheet(html);
@@ -534,6 +539,29 @@
     const jobs = RTP.careerSystem.listOpenJobs(state);
     $('#jobs').innerHTML = jobs.length ? jobs.map((j, i) => `<button class="choice" data-job="${i}"><span>${j.emoji || '💼'} ${esc(j.title)}</span><span class="meta">${ch.currency}${fmt(j.salary)}</span></button>`).join('') : `<div class="lead">Nothing open yet.</div>`;
     app().querySelectorAll('[data-job]').forEach((b) => (b.onclick = () => { const r = RTP.careerSystem.apply(state, jobs[+b.dataset.job]); actionResult(r); if (r.ok) catCareer(); }));
+    app().querySelectorAll('[data-crew]').forEach((b) => (b.onclick = () => coworkerSheet(b.dataset.crew)));
+  }
+  function richWord(n) {
+    return RTP.careerSystem.richWord ? RTP.careerSystem.richWord(n) : '';
+  }
+  function personMeters(r) {
+    if (!r || r.looks == null) return '';
+    return meter('👀 Looks', r.looks, 'looks') + meter('🧠 Smarts', r.smarts, 'smarts') + meter('💰 ' + esc(richWord(r.rich)), r.rich, 'happiness');
+  }
+  function coworkerSheet(id) {
+    const r = state.char.relationships.find((x) => x.id === id);
+    if (!r) return catCareer();
+    if (RTP.careerSystem.ensureFace) RTP.careerSystem.ensureFace(r);
+    const pay = r.salary ? state.char.currency + fmt(r.salary) + '/yr' : '';
+    let html = `<h2>${r.emoji || '💼'} ${esc(r.name)}</h2>`;
+    html += `<div class="lead">${esc(sexLabel(r.sex))} · ${esc(r.role || 'Coworker')}${pay ? ' · ' + esc(pay) : ''}</div>`;
+    html += personMeters(r);
+    html += meter('❤️ With you', r.rel, 'looks');
+    html += `<div class="tiles"><button class="tile" data-k="spendTime"><b>☕</b><span>Chat</span></button><button class="tile" data-k="compliment"><b>💐</b><span>Compliment</span></button><button class="tile" data-k="argue"><b>😠</b><span>Argue</span></button></div>`;
+    html += `<button class="btn ghost" id="backOffice">Back</button>`;
+    openSheet(html);
+    app().querySelectorAll('[data-k]').forEach((b) => (b.onclick = () => { actionResult(RTP.loveSystem.interact(state, id, b.dataset.k)); coworkerSheet(id); }));
+    $('#backOffice').onclick = () => catCareer();
   }
 
   function schoolControlsHtml() {
@@ -616,6 +644,7 @@
     const room = (ed.classes || [])[index];
     if (!room) return classListSheet();
     const kids = RTP.eduSystem.classmates(state.char, room.id).slice().sort((a, b) => b.pop - a.pop);
+    kids.forEach((kid) => { if (RTP.careerSystem.ensureFace) RTP.careerSystem.ensureFace(kid); });
     let html = `<h2>${room.mine ? '⭐ ' : ''}${esc(room.name)}</h2><div class="lead">${room.mine ? 'Your class. ' : ''}${kids.length} kids.</div>`;
     const love = state.char.love || {};
     html += kids.map((kid) => {
@@ -624,7 +653,8 @@
       if (love.crushId === kid.id) tags.push('crush');
       if (love.datingId === kid.id || kid.type === 'partner') tags.push('dating');
       if (kid.type === 'ex') tags.push('ex');
-      return `<button class="choice kid" data-kid="${kid.id}" data-room="${index}"><span><b>${kid.emoji || '🙂'} ${esc(kid.name)}</b><div class="meta">${esc(tags.join(' · '))}</div><div class="bar looks"><i style="width:${Math.max(0, Math.min(100, kid.rel || 0))}%"></i></div></span><span class="meta">${kid.rel}</span></button>`;
+      const face = `👀 ${kid.looks} · 🧠 ${kid.smarts} · 💰 ${esc(richWord(kid.rich))}`;
+      return `<button class="choice kid" data-kid="${kid.id}" data-room="${index}"><span><b>${kid.emoji || '🙂'} ${esc(kid.name)}</b><div class="meta">${esc(tags.join(' · '))}</div><div class="meta">${face}</div><div class="bar looks"><i style="width:${Math.max(0, Math.min(100, kid.rel || 0))}%"></i></div></span><span class="meta">${kid.rel}</span></button>`;
     }).join('');
     html += `<button class="btn ghost" id="backClasses">Classes</button>`;
     openSheet(html);
@@ -639,7 +669,9 @@
     const crushed = love.crushId === kid.id;
     const going = love.datingId === kid.id || kid.type === 'partner';
     let html = `<h2>${kid.emoji || '🙂'} ${esc(kid.name)}</h2>`;
+    if (RTP.careerSystem.ensureFace) RTP.careerSystem.ensureFace(kid);
     html += `<div class="lead">${esc(sexLabel(kid.sex))}${kid.glabel ? ' · ' + esc(kid.glabel) : ''}${kid.friend ? ' · friend' : ''} · pop ${kid.pop || 0}</div>`;
+    html += personMeters(kid);
     html += meter('❤️ With you', kid.rel, 'looks');
     if (crushed) html += `<div class="lead">💘 Your crush.</div>`;
     else if (going) html += `<div class="lead">💕 You are together.</div>`;
@@ -870,7 +902,11 @@
     const r = state.char.relationships.find((x) => x.id === relId);
     if (!r) return;
     const isPartner = ['partner', 'spouse', 'fiance'].includes(r.type);
-    openSheet(`<h2>${esc(r.name)}</h2><div class="lead">${esc(sexLabel(r.sex))}${sexLabel(r.sex) ? ' · ' : ''}${esc(E().labelRel(r))} · ${r.rel}%</div>
+    if (RTP.careerSystem.ensureFace) RTP.careerSystem.ensureFace(r);
+    const pay = r.salary ? ' · ' + state.char.currency + fmt(r.salary) + '/yr' : '';
+    openSheet(`<h2>${esc(r.name)}</h2><div class="lead">${esc(sexLabel(r.sex))}${sexLabel(r.sex) ? ' · ' : ''}${esc(E().labelRel(r))}${r.role ? ' · ' + esc(r.role) : ''}${esc(pay)}</div>
+      ${personMeters(r)}
+      ${meter('❤️ With you', r.rel, 'looks')}
       <div class="btn-row">
         <button class="btn" data-k="spendTime">Spend Time</button>
         <button class="btn" data-k="compliment">Compliment</button>
