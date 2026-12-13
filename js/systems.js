@@ -49,6 +49,7 @@
       }
       // university auto-progress
       if (ed.stage === 'university') {
+        if (ed.inSchool && (!ed.classes || !ed.classes.length || !classmatesOf(ch).length)) buildUniClass(state);
         teamYear(state, yearLog);
         ed._uniYears = (ed._uniYears || 0) + 1;
         if (ed._uniYears >= (ed._uniLength || 4)) {
@@ -58,6 +59,7 @@
           ed.inSchool = false; ed.stage = 'graduated_uni'; ed._uniYears = 0;
         }
       }
+      loveYear(state, yearLog);
     },
     teams() { return TEAMS; },
     tryOut(state, id) {
@@ -117,10 +119,15 @@
       if (!ed.degrees.includes('High School Diploma')) return { ok: false, text: 'You need a high school diploma.' };
       const cost = rng().int(8000, 40000);
       ed.stage = 'university'; ed.inSchool = true; ed.schoolType = 'University';
+      ed.schoolName = (ch.city || ch.country || 'City') + ' University';
       ed._uniYears = 0; ed._uniLength = 4;
       ed._uniDegree = (major && major.degree) || "Bachelor's Degree";
       ed._uniField = (major && major.field) || 'General Studies';
       E().addMoney(state, -cost);
+      retireClassmates(ch);
+      const L = ch.love;
+      if (L && L.crushId && !(ch.relationships || []).some((r) => r.id === L.crushId && r.alive)) L.crushId = null;
+      buildUniClass(state);
       return { ok: true, text: `Enrolled in university (${ed._uniField}). Tuition: ${ch.currency}${fmt(cost)}/yr.` };
     },
     study(state) {
@@ -411,6 +418,356 @@
       return { ok: true, text: `You had a baby, ${kid.name}! 👶`, child: kid };
     }
   };
+
+  const DATE_APPS = [
+    { id: 'spark', name: 'Spark', emoji: '🔥', min: 16, cost: 0, stat: 'looks', blurb: 'Faces first.' },
+    { id: 'study', name: 'StudyDate', emoji: '📚', min: 16, cost: 0, stat: 'smarts', blurb: 'Brains first.' },
+    { id: 'lush', name: 'Lush', emoji: '💸', min: 18, cost: 25, stat: 'looks', blurb: 'Pays to play.' },
+    { id: 'kindred', name: 'Kindred', emoji: '🤝', min: 18, cost: 0, stat: 'karma', blurb: 'Kind people.' },
+    { id: 'night', name: 'AfterDark', emoji: '🌙', min: 18, cost: 15, stat: 'looks', blurb: 'No strings.' }
+  ];
+  const APP_BIOS = {
+    spark: ['Likes dogs and bad movies.', 'Will cancel plans to stay in.', 'Looking for someone who texts back.', 'Posts too many food pictures.'],
+    study: ['Will trade notes for coffee.', 'Up late for no good reason.', 'Knows every quiet corner.', 'Has a favorite library table.'],
+    lush: ['Has a favorite restaurant and a worse one.', 'Travels when the money hits.', 'Judges shoes. Sorry.', 'Always knows a place.'],
+    kindred: ['Volunteers on weekends.', 'Remembers the small stuff.', 'Slow replies, real ones.', 'Brings soup when you are sick.'],
+    night: ['Not looking for a label.', 'Out if the music is good.', 'Gone by morning.', 'Does not do breakfast.']
+  };
+
+  function sexWord(sex) {
+    if (sex === 'female') return 'Female';
+    if (sex === 'male') return 'Male';
+    return '';
+  }
+  function loveBag(ch) {
+    if (!ch.love) ch.love = {};
+    return ch.love;
+  }
+  function attractionOf(sex) {
+    const roll = rng().f();
+    if (roll < 0.08) return [sex];
+    if (roll < 0.18) return ['male', 'female'];
+    return [sex === 'female' ? 'male' : 'female'];
+  }
+  function theirType(kid) {
+    if (kid.into && kid.into.length) return kid.into;
+    const n = String(kid.id || kid.name || 'x').split('').reduce((a, c) => a + c.charCodeAt(0), 0);
+    const sex = kid.sex === 'female' ? 'female' : 'male';
+    const roll = n % 100;
+    if (roll < 8) kid.into = [sex];
+    else if (roll < 18) kid.into = ['male', 'female'];
+    else kid.into = [sex === 'female' ? 'male' : 'female'];
+    return kid.into;
+  }
+  function findLove(ch, id) {
+    return (ch.relationships || []).find((r) => r.id === id && r.alive) || null;
+  }
+  function crushOf(ch) {
+    const id = ch.love && ch.love.crushId;
+    return id ? findLove(ch, id) : null;
+  }
+  function inSchoolNow(ch) {
+    return !!(ch.education && ch.education.inSchool && !ch.education.dropout);
+  }
+  function buildUniClass(state) {
+    const ch = state.char, ed = ch.education;
+    const used = new Set((ch.relationships || []).map((r) => r.name));
+    const room = { id: 'uni-' + (ed._uniField || 'gen'), name: (ed._uniField || 'Seminar') + ' seminar', mine: true };
+    ed.classes = [room];
+    ed.classKey = 'university|' + room.id;
+    if (!ed.schoolName) ed.schoolName = (ch.city || 'City') + ' University';
+    for (let n = 0; n < 8; n++) {
+      const group = pickGroup(false);
+      const who = personName(ch, used);
+      const pop = rng().int(group.pop[0], group.pop[1]);
+      E().addRelationship(ch, {
+        type: 'classmate', name: who.name, sex: who.sex, age: clamp(ch.age + rng().int(-2, 4), 18, 40),
+        rel: rng().int(8, 36), classId: room.id, group: group.id, glabel: group.label, emoji: group.emoji,
+        pop: pop, likes: rng().pick(['smarts', 'looks', 'health', 'karma']), friend: false, into: attractionOf(who.sex)
+      });
+    }
+  }
+  function crushOn(state, id) {
+    const ch = state.char;
+    if (!inSchoolNow(ch)) return { ok: false, text: 'You can only have a crush while you are in school.' };
+    const kid = classmatesOf(ch).find((r) => r.id === id);
+    if (!kid) return { ok: false, text: 'They are not in your school.' };
+    const L = loveBag(ch);
+    if (L.crushId === id) return { ok: false, text: kid.name + ' is already your crush.' };
+    const prev = crushOf(ch);
+    L.crushId = id;
+    L.crushAge = ch.age;
+    E().applyEffect(state, { happiness: 2 });
+    const tail = prev && prev.id !== id ? ' You stopped crushing on ' + prev.name + '.' : '';
+    return { ok: true, text: '💘 ' + kid.name + ' (' + sexWord(kid.sex) + ') is your crush.' + tail };
+  }
+  function dropCrush(state) {
+    const ch = state.char;
+    const L = loveBag(ch);
+    const kid = crushOf(ch);
+    if (!L.crushId) return { ok: false, text: 'You do not have a crush.' };
+    L.crushId = null;
+    return { ok: true, text: 'You let the crush on ' + (kid ? kid.name : 'them') + ' go.' };
+  }
+  function confess(state, id) {
+    const ch = state.char, ed = ch.education;
+    if (!inSchoolNow(ch)) return { ok: false, text: 'You are not in school.' };
+    const L = loveBag(ch);
+    const kid = classmatesOf(ch).find((r) => r.id === id);
+    if (!kid) return { ok: false, text: 'They are not in your school.' };
+    if (L.crushId !== id) return { ok: false, text: 'Make them your crush first.' };
+    if (kid.type === 'partner' || L.datingId === id) return { ok: false, text: 'You are already with ' + kid.name + '.' };
+    if (E().partner(ch)) return { ok: false, text: 'Break up first. ' + kid.name + ' can tell you are taken.' };
+    if (L.datingId && L.datingId !== id) return { ok: false, text: 'You are already going with someone. End that first.' };
+    if (L.confessAge === ch.age) return { ok: false, text: 'You already confessed this year.' };
+    L.confessAge = ch.age;
+    const into = theirType(kid);
+    if (into.indexOf(ch.sex === 'female' ? 'female' : 'male') < 0) {
+      kid.rel = clamp(kid.rel - 4, 0, 100);
+      E().applyEffect(state, { happiness: -5 });
+      return { ok: false, text: kid.name + ' is not into ' + sexWord(ch.sex).toLowerCase() + 's.' };
+    }
+    let p = 0.2 + (kid.rel || 0) / 220 + (ch.stats.looks || 0) / 280;
+    if (kid.friend) p += 0.12;
+    if ((ed.popularity || 0) >= 60) p += 0.1;
+    if (ch.age < 11) p += 0.08;
+    if ((L.crushAge || ch.age) <= ch.age - 2) p += 0.08;
+    p = clamp(p, 0.06, 0.84);
+    if (!rng().chance(p)) {
+      kid.rel = clamp(kid.rel - 6, 0, 100);
+      E().applyEffect(state, { happiness: -4 });
+      if ((ed.popularity || 0) < 42 && rng().chance(0.4)) {
+        ed.popularity = clamp((ed.popularity || 0) - 4, 0, 100);
+        return { ok: false, text: '😳 ' + kid.name + ' said no. The class heard.' };
+      }
+      return { ok: false, text: '😳 ' + kid.name + ' said no.' };
+    }
+    kid.rel = clamp(kid.rel + 18, 0, 100);
+    kid.friend = true;
+    if (ch.age >= 14) {
+      kid.type = 'partner';
+      kid.met = kid.met || ch.age;
+      L.datingId = null;
+      E().applyEffect(state, { happiness: 10 });
+      return { ok: true, text: '💕 ' + kid.name + ' (' + sexWord(kid.sex) + ') said yes. You are dating.' };
+    }
+    L.datingId = kid.id;
+    E().applyEffect(state, { happiness: 8 });
+    return { ok: true, text: '💕 ' + kid.name + ' (' + sexWord(kid.sex) + ') likes you back. You are going together.' };
+  }
+  function splitSchool(state) {
+    const ch = state.char;
+    const L = loveBag(ch);
+    const kid = L.datingId ? findLove(ch, L.datingId) : null;
+    if (!kid) return { ok: false, text: 'You are not going with anyone at school.' };
+    L.datingId = null;
+    if (L.crushId === kid.id) L.crushId = null;
+    kid.rel = clamp(kid.rel - 12, 0, 100);
+    E().applyEffect(state, { happiness: -4 });
+    return { ok: true, text: 'You stopped going with ' + kid.name + '.' };
+  }
+  function dance(state, mode) {
+    const ch = state.char, ed = ch.education;
+    if (!inSchoolNow(ch)) return { ok: false, text: 'There is no school dance.' };
+    if (ch.age < 12) return { ok: false, text: 'The dance is for older grades.' };
+    const L = loveBag(ch);
+    if (L.danceAge === ch.age) return { ok: false, text: 'The dance already happened this year.' };
+    if (mode !== 'skip' && mode !== 'alone' && !crushOf(ch)) return { ok: false, text: 'Pick a crush before you ask someone.' };
+    L.danceAge = ch.age;
+    if (mode === 'skip') {
+      E().applyEffect(state, { happiness: -2 });
+      return { ok: true, text: '💃 You skipped the dance.' };
+    }
+    if (mode === 'alone') {
+      ed.popularity = clamp((ed.popularity || 0) - 1, 0, 100);
+      E().applyEffect(state, { happiness: 1 });
+      return { ok: true, text: '💃 You went alone. The punch was fine.' };
+    }
+    const kid = crushOf(ch);
+    let p = 0.28 + (kid.rel || 0) / 200 + (ch.stats.looks || 0) / 300;
+    if (kid.friend || L.datingId === kid.id || kid.type === 'partner') p += 0.25;
+    if (!rng().chance(clamp(p, 0.08, 0.9))) {
+      E().applyEffect(state, { happiness: -5 });
+      return { ok: false, text: '💃 ' + kid.name + ' already has plans. You went home.' };
+    }
+    kid.rel = clamp(kid.rel + rng().int(6, 12), 0, 100);
+    ed.popularity = clamp((ed.popularity || 0) + 3, 0, 100);
+    E().applyEffect(state, { happiness: 8 });
+    return { ok: true, text: '💃 You and ' + kid.name + ' (' + sexWord(kid.sex) + ') danced.' };
+  }
+  function matchChance(ch, card, app) {
+    const mine = app.stat === 'karma' ? ((ch.stats.karma || 0) + 100) / 2 : (ch.stats[app.stat] || 50);
+    const theirs = app.stat === 'karma' ? ((card.karma || 0) + 100) / 2 : (card[app.stat] || 50);
+    let p = 0.22 + mine / 260 + (mine + 8 >= theirs ? 0.16 : -0.06);
+    if (app.id === 'night') p += 0.12;
+    if (app.id === 'kindred') p -= 0.04;
+    return clamp(p, 0.08, 0.82);
+  }
+  function pullProfile(state, appId) {
+    const ch = state.char;
+    const app = DATE_APPS.find((a) => a.id === appId);
+    if (!app) return { ok: false, text: 'That app is gone.' };
+    if (ch.age < app.min) return { ok: false, text: app.name + ' is for age ' + app.min + '+.' };
+    const L = loveBag(ch);
+    L.apps = L.apps || {};
+    if (L.card && L.card.app === app.id) return { ok: true, card: L.card, text: 'Still on your screen.' };
+    if (L.apps[app.id] === ch.age) return { ok: false, text: 'You already used ' + app.name + ' this year.' };
+    if (ch.money < app.cost) return { ok: false, text: app.name + ' costs ' + ch.currency + app.cost + '.' };
+    if (app.cost) E().addMoney(state, -app.cost);
+    L.apps[app.id] = ch.age;
+    const prefs = (ch.attractedTo && ch.attractedTo.length) ? ch.attractedTo : ['male', 'female'];
+    const sx = rng().pick(prefs);
+    const nm = (data().names && (data().names[ch.country] || data().names.default)) || { male: ['Alex'], female: ['Sam'], last: ['Lee'] };
+    const first = rng().pick(sx === 'female' ? nm.female : nm.male);
+    const card = {
+      app: app.id,
+      name: first + ' ' + rng().pick(nm.last),
+      sex: sx,
+      age: clamp(ch.age + rng().int(-3, 6), app.min, 90),
+      looks: rng().int(25, 96),
+      smarts: rng().int(25, 96),
+      karma: rng().int(-20, 40),
+      bio: rng().pick(APP_BIOS[app.id] || APP_BIOS.spark)
+    };
+    L.card = card;
+    return { ok: true, card: card, text: app.emoji + ' ' + card.name + ' is on ' + app.name + '.' };
+  }
+  function likeCard(state) {
+    const ch = state.char;
+    const L = loveBag(ch);
+    const card = L.card;
+    if (!card) return { ok: false, text: 'Nobody is on screen.' };
+    if (card.liked) return { ok: true, matched: !!card.matched, card: card.matched ? card : null, hooked: card.hooked, taken: card.taken, text: card.likedText || ('You already liked ' + card.name + '.') };
+    const app = DATE_APPS.find((a) => a.id === card.app) || DATE_APPS[0];
+    card.liked = true;
+    if (!rng().chance(matchChance(ch, card, app))) {
+      card.matched = false;
+      card.likedText = card.name + ' did not match.';
+      L.card = null;
+      E().applyEffect(state, { happiness: -1 });
+      return { ok: false, matched: false, text: card.likedText };
+    }
+    if (app.id === 'night') {
+      const p = E().partner(ch);
+      if (p && rng().chance(0.45)) {
+        E().changeRel(ch, p, -rng().int(12, 24));
+        E().applyEffect(state, { karma: -6, happiness: -6 });
+        return { ok: true, matched: true, text: '🌙 ' + card.name + ' was a secret until ' + p.name + ' found out.' };
+      }
+      E().applyEffect(state, { happiness: 5, karma: -4 });
+      return { ok: true, matched: true, hooked: true, text: '🌙 You met ' + card.name + ' (' + sexWord(card.sex) + '). No strings.' };
+    }
+    if (E().partner(ch)) return { ok: true, matched: true, taken: true, text: card.name + ' matched, then saw you were taken.' };
+    card.matched = true;
+    card.likedText = '💚 ' + card.name + ' (' + sexWord(card.sex) + ') matched.';
+    L.card = card;
+    return { ok: true, matched: true, card: card, text: card.likedText };
+  }
+  function passCard(state) {
+    const L = loveBag(state.char);
+    const name = L.card ? L.card.name : '';
+    L.card = null;
+    return { ok: true, text: name ? 'You passed on ' + name + '.' : 'Passed.' };
+  }
+  function dateNight(state) {
+    const ch = state.char;
+    const L = loveBag(ch);
+    const p = E().partner(ch) || (L.datingId ? findLove(ch, L.datingId) : null);
+    if (!p) return { ok: false, text: 'You have nobody to take out.' };
+    if (L.dateAge === ch.age) return { ok: false, text: 'You already went out together this year.' };
+    const young = ch.age < 18;
+    const cost = young ? rng().int(8, 24) : rng().int(30, 120);
+    if (ch.money < cost) return { ok: false, text: 'A date costs about ' + ch.currency + fmt(cost) + '.' };
+    L.dateAge = ch.age;
+    E().addMoney(state, -cost);
+    const spot = rng().pick(young ? ['the mall', 'a movie', 'ice cream', 'the arcade'] : ['dinner', 'a show', 'a long walk', 'somewhere quiet']);
+    if (rng().chance(0.15)) {
+      p.rel = clamp(p.rel - rng().int(4, 10), 0, 100);
+      E().applyEffect(state, { happiness: -3 });
+      return { ok: true, text: '💔 ' + spot + ' went badly with ' + p.name + '.' };
+    }
+    p.rel = clamp(p.rel + rng().int(4, 10), 0, 100);
+    E().applyEffect(state, { happiness: young ? 4 : 6 });
+    return { ok: true, text: '💞 ' + spot + ' with ' + p.name + '. ' + ch.currency + fmt(cost) + '.' };
+  }
+  function softLaunch(state) {
+    const ch = state.char;
+    const L = loveBag(ch);
+    const p = E().partner(ch);
+    if (!p) return { ok: false, text: 'You are not dating anyone.' };
+    if (L.postAge === ch.age) return { ok: false, text: 'You already posted about them this year.' };
+    L.postAge = ch.age;
+    if (rng().chance(0.55)) {
+      p.rel = clamp(p.rel + 6, 0, 100);
+      E().applyEffect(state, { happiness: 3, looks: 1 });
+      return { ok: true, text: '📸 You posted ' + p.name + '. They liked it.' };
+    }
+    p.rel = clamp(p.rel - 8, 0, 100);
+    E().applyEffect(state, { happiness: -3 });
+    return { ok: true, text: '📸 You posted ' + p.name + '. They were not ready.' };
+  }
+  function loveYear(state, yearLog) {
+    const ch = state.char;
+    if (!ch || !ch.alive) return;
+    const L = ch.love;
+    if (!L) return;
+    const school = inSchoolNow(ch);
+    if (!school) {
+      if (L.crushId) {
+        yearLog.push({ text: '💘 School is over. The crush fades.', type: 'love' });
+        L.crushId = null;
+      }
+      if (L.datingId) {
+        const kid = findLove(ch, L.datingId);
+        L.datingId = null;
+        if (kid) kid.rel = clamp(kid.rel - 6, 0, 100);
+        yearLog.push({ text: '💔 School ended, and so did going together' + (kid ? ' with ' + kid.name : '') + '.', type: 'love' });
+      }
+    } else if (L.crushId) {
+      const kid = classmatesOf(ch).find((r) => r.id === L.crushId) || findLove(ch, L.crushId);
+      if (!kid) {
+        yearLog.push({ text: '💘 Your crush is not around anymore.', type: 'love' });
+        L.crushId = null;
+      } else if (kid.type !== 'partner' && L.datingId !== kid.id && rng().chance(0.16)) {
+        if (rng().chance(0.45)) {
+          yearLog.push({ text: '💔 ' + kid.name + ' is going with someone else.', type: 'love' });
+          L.crushId = null;
+          ch.stats.happiness = clamp(ch.stats.happiness - 6, 0, 100);
+        } else {
+          kid.rel = clamp(kid.rel + 2, 0, 100);
+          yearLog.push({ text: '💘 ' + kid.name + ' (' + sexWord(kid.sex) + ') caught you looking.', type: 'love' });
+        }
+      }
+    }
+    if (L.datingId && school) {
+      const kid = findLove(ch, L.datingId);
+      if (!kid) L.datingId = null;
+    }
+    const ex = (ch.relationships || []).find((r) => r.alive && r.type === 'ex');
+    if (ex && rng().chance(0.12)) {
+      if (rng().chance(0.5)) {
+        ex.rel = clamp(ex.rel + 3, 0, 100);
+        yearLog.push({ text: '📱 ' + ex.name + ' texted. It was almost nice.', type: 'love' });
+      } else {
+        ch.stats.happiness = clamp(ch.stats.happiness - 2, 0, 100);
+        yearLog.push({ text: '📱 ' + ex.name + ' texted something you did not need.', type: 'love' });
+      }
+    }
+  }
+  loveSystem.apps = () => DATE_APPS;
+  loveSystem.crushOn = crushOn;
+  loveSystem.dropCrush = dropCrush;
+  loveSystem.confess = confess;
+  loveSystem.splitSchool = splitSchool;
+  loveSystem.dance = dance;
+  loveSystem.pullProfile = pullProfile;
+  loveSystem.likeCard = likeCard;
+  loveSystem.passCard = passCard;
+  loveSystem.dateNight = dateNight;
+  loveSystem.softLaunch = softLaunch;
+  loveSystem.yearly = loveYear;
+  loveSystem.crushOf = crushOf;
+  loveSystem.sexWord = sexWord;
 
   // ---------------------------------------------------------------------
   //  ASSETS + CASINO
@@ -761,7 +1118,14 @@
     return { ok: true, text: g.emoji + ' Your crowd is now ' + label + '.' };
   }
   function classmatesOf(ch, classId) {
-    return (ch.relationships || []).filter((r) => r.alive && r.type === 'classmate' && (!classId || r.classId === classId));
+    const rooms = (ch.education && ch.education.classes) || [];
+    const ids = classId ? [classId] : rooms.map((c) => c.id);
+    return (ch.relationships || []).filter((r) => {
+      if (!r.alive || !r.classId) return false;
+      if (ids.length && ids.indexOf(r.classId) < 0) return false;
+      if (classId && r.classId !== classId) return false;
+      return r.type === 'classmate' || r.type === 'partner' || r.type === 'ex';
+    });
   }
   function clubById(id) { return ((data().clubs) || []).find((c) => c.id === id); }
   function localSchoolName(ch, stage) {
@@ -822,7 +1186,7 @@
         const kid = E().addRelationship(ch, {
           type: 'classmate', name: who.name, sex: who.sex, age: ch.age + rng().int(-1, 1),
           rel: rng().int(8, 36), classId: room.id, group: group.id, glabel: group.label, emoji: group.emoji,
-          pop: pop, likes: likes, friend: false
+          pop: pop, likes: likes, friend: false, into: attractionOf(who.sex)
         });
         kid.age = Math.max(5, kid.age);
       }
@@ -1017,10 +1381,11 @@
   }
   function withKid(state, id, act) {
     const ch = state.char, ed = ch.education;
-    const kid = (ch.relationships || []).find((r) => r.id === id && r.type === 'classmate' && r.alive);
+    const kid = (ch.relationships || []).find((r) => r.id === id && r.alive && r.classId && (r.type === 'classmate' || r.type === 'partner' || r.type === 'ex'));
     if (!kid) return { ok: false, text: 'They are not in your grade anymore.' };
     if (!ed.inSchool) return { ok: false, text: 'You are not in school.' };
     if (act === 'friend' && kid.friend) return { ok: false, text: kid.name + ' is already your friend.' };
+    if (act === 'note' && (!(ch.love && ch.love.crushId) || ch.love.crushId !== kid.id)) return { ok: false, text: 'Pass notes to your crush.' };
     if (didAlready(kid, act, ch.age)) return { ok: false, text: 'You already did that with ' + kid.name + ' this year.' };
     const chance = friendChance(state, kid);
     if (act === 'friend') {
@@ -1073,6 +1438,17 @@
       kid.rel = clamp(kid.rel + rng().int(3, 6) + extra, 0, 100);
       if (kid.group === 'queen' || kid.group === 'popular') ed.popularity = clamp((ed.popularity || 0) + 2, 0, 100);
       return { ok: true, text: kid.emoji + ' ' + kid.name + ' took the compliment.' };
+    }
+    if (act === 'note') {
+      const L = loveBag(ch);
+      if (!L.crushId || L.crushId !== kid.id) return { ok: false, text: 'Pass notes to your crush.' };
+      if (rng().chance(0.22)) {
+        ed.grades = clamp((ed.grades || 50) - rng().int(2, 5), 0, 100);
+        return { ok: false, text: '📝 A teacher took the note. Grades ' + ed.grades + '.' };
+      }
+      kid.rel = clamp(kid.rel + rng().int(3, 8), 0, 100);
+      E().applyEffect(state, { happiness: 2 });
+      return { ok: true, text: '📝 ' + kid.name + ' read the note and smiled.' };
     }
     return { ok: false, text: 'Nothing happened.' };
   }
