@@ -275,10 +275,26 @@
   function godSheet() {
     const ch = state.char;
     const slider = (k, label) => `<div class="stat" style="margin-bottom:10px"><div class="lab"><span>${label}</span><b id="gv_${k}">${ch.stats[k]}</b></div><input class="god-range" type="range" min="${k === 'karma' ? -100 : 0}" max="100" value="${ch.stats[k]}" data-stat="${k}"></div>`;
+    const bar = (kind, key, label, value) => `<div class="stat" style="margin-bottom:10px"><div class="lab"><span>${esc(label)}</span><b>${Math.round(value || 0)}</b></div><input class="god-range" type="range" min="0" max="100" value="${Math.round(value || 0)}" data-${kind}="${key}"></div>`;
+    if (RTP.careerSystem.sync) RTP.careerSystem.sync(ch);
+    let extra = '';
+    if (ch.education && ch.education.inSchool) {
+      extra += `<div class="section-title">School</div>` + bar('school', 'grades', 'Grades', ch.education.grades) + bar('school', 'effort', 'Performance', ch.education.effort);
+    }
+    if (ch.job) {
+      extra += `<div class="section-title">Job</div>` + bar('jobbar', 'performance', 'Performance', ch.job.performance);
+      if (ch.job.extra && !(RTP.careerSystem.isSport && RTP.careerSystem.isSport(ch.job))) extra += bar('jobbar', 'extra', ch.job.extra.label, ch.job.extra.value);
+      const pack = RTP.careerSystem.jobSport && (RTP.careerSystem.jobSport[ch.job.id] || (ch.job.category === 'Sports' ? RTP.careerSystem.jobSport.athlete : null));
+      if (pack && ch.job.sportStats) extra += `<div class="section-title">Sport job</div>` + pack.map((row) => bar('jsport', row[0], row[1], ch.job.sportStats[row[0]])).join('');
+    }
+    if (ch.education && ch.education.team && ch.education.team.stats) {
+      const pack = (RTP.eduSystem.statPack && RTP.eduSystem.statPack[ch.education.team.id]) || [];
+      extra += `<div class="section-title">${ch.education.team.emoji} ${esc(ch.education.team.name)}</div>` + pack.map((row) => bar('sport', row[0], row[1], ch.education.team.stats[row[0]])).join('');
+    }
     openSheet(`
       <h2>⚡ God Mode</h2>
-      <div class="lead">Bend reality. Changes apply instantly and save.</div>
       ${slider('health', 'Health')}${slider('happiness', 'Happiness')}${slider('smarts', 'Smarts')}${slider('looks', 'Looks')}${slider('karma', 'Karma')}
+      ${extra}
       <div class="section-title">Money</div>
       <input class="field" id="gMoney" type="number" value="${Math.round(ch.money)}" />
       <div class="btn-row"><button class="btn" data-g="setMoney">Set Cash</button><button class="btn" data-g="m1">+$1M</button><button class="btn" data-g="m10">+$10M</button></div>
@@ -290,8 +306,15 @@
       </div>
     `);
     app().querySelectorAll('.god-range').forEach((r) => (r.oninput = () => {
-      const k = r.dataset.stat; $('#gv_' + k).textContent = r.value;
-      E().godSet(state, { stats: { [k]: +r.value } }); renderStats();
+      const lab = r.parentElement.querySelector('b');
+      if (lab) lab.textContent = r.value;
+      const patch = {};
+      if (r.dataset.stat) patch.stats = { [r.dataset.stat]: +r.value };
+      if (r.dataset.school) patch.school = { [r.dataset.school]: +r.value };
+      if (r.dataset.jobbar) patch.jobbar = { [r.dataset.jobbar]: +r.value };
+      if (r.dataset.sport) patch.sport = { [r.dataset.sport]: +r.value };
+      if (r.dataset.jsport) patch.jsport = { [r.dataset.jsport]: +r.value };
+      E().godSet(state, patch); renderStats();
     }));
     const acts = {
       setMoney: () => E().godSet(state, { money: +$('#gMoney').value || 0 }),
@@ -419,7 +442,7 @@
     if (!eventQueue.length) { if (!state.char.alive) showDeath(); return; }
     const ev = eventQueue.shift();
     openSheet(`
-      <h2>${eventIcon(ev)} ${esc(ev.title || 'Life Event')}</h2>
+      <h2>${ev.emoji || eventIcon(ev)} ${esc(ev.title || 'This Year')}</h2>
       <div class="lead">${esc(E().resolveText(state, ev.text))}</div>
       <div id="choices"></div>
       <div class="fineprint">${ev._pct ? ev._pct + '%' : '1–4'}</div>
@@ -470,8 +493,13 @@
     const ch = state.char;
     let html = `<h2>💼 Job</h2>${schoolControlsHtml()}`;
     if (ch.job) {
-      html += `<div class="list-item"><div class="li-main"><div class="li-title">${ch.job.emoji || '💼'} ${esc(ch.job.title)}</div><div class="li-sub">${ch.job.performance}%</div></div><div class="li-val">${ch.currency}${fmt(ch.job.salary)}</div></div>
-        <div class="tiles tiles-4">
+      if (RTP.careerSystem.sync) RTP.careerSystem.sync(ch);
+      ensureJob(ch);
+      html += `<div class="list-item"><div class="li-main"><div class="li-title">${ch.job.emoji || '💼'} ${esc(ch.job.title)}</div></div><div class="li-val">${ch.currency}${fmt(ch.job.salary)}</div></div>`;
+      html += meter('📊 Performance', ch.job.performance, 'happiness');
+      if (ch.job.extra && !(RTP.careerSystem.isSport && RTP.careerSystem.isSport(ch.job))) html += meter((ch.job.extra.emoji || '🛠️') + ' ' + ch.job.extra.label, ch.job.extra.value, 'smarts');
+      html += sportMeters(RTP.careerSystem.jobSport && (RTP.careerSystem.jobSport[ch.job.id] || (ch.job.category === 'Sports' ? RTP.careerSystem.jobSport.athlete : null)), ch.job.sportStats, 'jtrain');
+      html += `<div class="tiles tiles-4">
           <button class="tile" data-a="harder"><b>💪</b><span>Grind</span></button>
           <button class="tile" data-a="raise"><b>💵</b><span>Raise</span></button>
           <button class="tile" data-a="promote"><b>📈</b><span>Promote</span></button>
@@ -486,6 +514,7 @@
       const r = a === 'harder' ? RTP.careerSystem.workHarder(state) : a === 'raise' ? RTP.careerSystem.askRaise(state) : a === 'promote' ? RTP.careerSystem.promote(state) : RTP.careerSystem.quit(state);
       actionResult(r); catCareer();
     }));
+    app().querySelectorAll('[data-jtrain]').forEach((b) => (b.onclick = () => { actionResult(RTP.careerSystem.train(state, b.dataset.jtrain)); catCareer(); }));
     const jobs = RTP.careerSystem.listOpenJobs(state);
     $('#jobs').innerHTML = jobs.length ? jobs.map((j, i) => `<button class="choice" data-job="${i}"><span>${j.emoji || '💼'} ${esc(j.title)}</span><span class="meta">${ch.currency}${fmt(j.salary)}</span></button>`).join('') : `<div class="lead">Nothing open yet.</div>`;
     app().querySelectorAll('[data-job]').forEach((b) => (b.onclick = () => { const r = RTP.careerSystem.apply(state, jobs[+b.dataset.job]); actionResult(r); if (r.ok) catCareer(); }));
@@ -495,7 +524,11 @@
     const ch = state.char, ed = ch.education;
     let html = `<div class="section-title">School</div>`;
     if (ed.inSchool) {
+      if (ed.grades == null) ed.grades = Math.max(8, Math.min(96, Math.round((ch.stats.smarts || 50) * 0.65 + 15)));
+      if (ed.effort == null) ed.effort = Math.max(10, Math.min(90, Math.round(40 + (ch.stats.smarts || 50) * 0.25)));
       html += `<div class="list-item"><div class="li-main"><div class="li-title">🎓 ${esc(ed.schoolType)}</div></div></div>`;
+      html += meter('📝 Grades', ed.grades, 'smarts');
+      html += meter('📈 Performance', ed.effort, 'happiness');
       html += `<div class="tiles tiles-4">`;
       html += `<button class="tile" data-s="study"><b>📚</b><span>Study</span></button>`;
       html += `<button class="tile danger" data-s="drop"><b>🏃</b><span>Drop out</span></button>`;
@@ -511,8 +544,10 @@
     if (ed.inSchool && ch.age >= 11 && ch.age <= 22) {
       html += `<div class="section-title">Teams</div>`;
       if (ed.team) {
-        html += `<div class="list-item"><div class="li-main"><div class="li-title">${ed.team.emoji} ${esc(ed.team.name)}${ed.team.captain ? ' · Captain' : ''}</div><div class="li-sub">Skill ${ed.team.skill}</div></div></div>`;
-        html += `<div class="tiles tiles-4"><button class="tile" data-s="practice"><b>🏋️</b><span>Practice</span></button><button class="tile danger" data-s="leave"><b>🚪</b><span>Quit</span></button></div>`;
+        const pack = (RTP.eduSystem.statPack && RTP.eduSystem.statPack[ed.team.id]) || [];
+        html += `<div class="list-item"><div class="li-main"><div class="li-title">${ed.team.emoji} ${esc(ed.team.name)}${ed.team.captain ? ' · Captain' : ''}</div></div></div>`;
+        html += sportMeters(pack, ed.team.stats, 'train');
+        html += `<div class="tiles tiles-4"><button class="tile danger" data-s="leave"><b>🚪</b><span>Quit</span></button></div>`;
       } else {
         html += `<div class="tiles">${RTP.eduSystem.teams().map((t) => `<button class="tile" data-team="${t.id}"><b>${t.emoji}</b><span>${esc(t.name)}</span></button>`).join('')}</div>`;
       }
@@ -529,6 +564,25 @@
     };
     app().querySelectorAll('[data-s]').forEach((b) => (b.onclick = () => { const r = map[b.dataset.s](); actionResult(r); refresh(); }));
     app().querySelectorAll('[data-team]').forEach((b) => (b.onclick = () => { actionResult(RTP.eduSystem.tryOut(state, b.dataset.team)); refresh(); }));
+    app().querySelectorAll('[data-train]').forEach((b) => (b.onclick = () => { actionResult(RTP.eduSystem.train(state, b.dataset.train)); refresh(); }));
+  }
+  function meter(label, value, kind) {
+    const v = Math.max(0, Math.min(100, Math.round(value || 0)));
+    return `<div class="meter"><div class="meter-lab"><span>${label}</span><b>${v}</b></div><div class="bar ${kind || 'smarts'}"><i style="width:${v}%"></i></div></div>`;
+  }
+  function sportMeters(pack, stats, attr) {
+    if (!pack || !pack.length || !stats) return '';
+    return pack.map((row) => {
+      const v = Math.max(0, Math.min(100, Math.round(stats[row[0]] || 0)));
+      return `<div class="meter"><div class="meter-lab"><span>${row[2] || ''} ${esc(row[1])}</span><b>${v}</b></div><div class="meter-row"><div class="bar health"><i style="width:${v}%"></i></div><button class="btn" data-${attr}="${row[0]}">Train</button></div></div>`;
+    }).join('');
+  }
+  function ensureJob(ch) {
+    const j = ch.job;
+    if (!j) return;
+    if (j.performance == null) j.performance = 50;
+    if (RTP.careerSystem.isSport && RTP.careerSystem.isSport(j)) return;
+    if (!j.extra) j.extra = { label: 'Skill', emoji: '🛠️', value: 45 };
   }
 
   // ---- School (kept for direct calls) ----

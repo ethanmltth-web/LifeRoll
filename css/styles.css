@@ -207,6 +207,13 @@ button { font-family: inherit; cursor: pointer; border: none; color: inherit; }
 .tile b { font-size: 1.45rem; font-weight: 400; line-height: 1; }
 .tile span { font-size: 0.66rem; font-weight: 700; color: var(--muted); text-align: center; line-height: 1.15; }
 .tile.danger { border-color: #6a3036; }
+.meter { margin: 8px 0 10px; }
+.meter .bar { width: 100%; flex: none; }
+.meter-lab { display: flex; justify-content: space-between; font-size: 0.75rem; font-weight: 700; color: var(--muted); margin-bottom: 4px; }
+.meter-lab b { color: var(--text); }
+.meter-row { display: flex; align-items: center; gap: 8px; }
+.meter-row .bar { flex: 1; }
+.meter-row .btn { flex: none; padding: 6px 10px; }
 .tile:active { transform: scale(0.96); }
 .pill { display: inline-block; font-size: 0.7rem; padding: 2px 9px; border-radius: 999px; background: var(--panel-2); border: 1px solid var(--line); color: var(--muted); margin: 0 4px 4px 0; }
 .pill.good { color: var(--green); border-color: #1f3a25; }

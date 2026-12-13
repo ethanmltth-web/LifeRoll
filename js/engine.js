@@ -388,6 +388,7 @@
     if (ch.job && !ch.criminal.inPrison) {
       addMoney(state, Math.round(ch.job.salary * 0.78)); // post-tax-ish take-home
       ch.job.years = (ch.job.years || 0) + 1;
+      if (RTP.careerSystem && RTP.careerSystem.yearly) RTP.careerSystem.yearly(state);
     }
 
     // ---- politics: approval actually moves while you hold office ----
@@ -654,19 +655,145 @@
         yearLog.push({ text: icon + line, type: e.type || 'event', pct: pct });
       }
     });
-    if (interactive.length) emit('events', { state, events: interactive });
+    const cards = interactive.length ? interactive : [yearCard(state)];
+    emit('events', { state, events: cards });
+  }
+
+  function applyChoiceExtras(state, src) {
+    if (!src) return;
+    const ch = state.char;
+    if (src.school && ch.education) {
+      if (src.school.grades) ch.education.grades = clamp((ch.education.grades || 50) + src.school.grades, 0, 100);
+      if (src.school.effort) ch.education.effort = clamp((ch.education.effort || 50) + src.school.effort, 0, 100);
+    }
+    if (src.job && ch.job) {
+      if (src.job.performance) ch.job.performance = clamp(ch.job.performance + src.job.performance, 0, 100);
+      if (src.job.extra && ch.job.extra) ch.job.extra.value = clamp(ch.job.extra.value + src.job.extra, 0, 100);
+    }
+    if (src.sport) bumpSport(ch, src.sport);
+  }
+
+  function bumpSport(ch, sport) {
+    const bags = [];
+    if (ch.education && ch.education.team && ch.education.team.stats) bags.push(ch.education.team.stats);
+    if (ch.job && ch.job.sportStats) bags.push(ch.job.sportStats);
+    const bag = bags[0];
+    if (!bag) return;
+    if (typeof sport === 'number') {
+      const keys = Object.keys(bag);
+      if (!keys.length) return;
+      const k = RTP.rng.pick(keys);
+      bag[k] = clamp(bag[k] + sport, 0, 100);
+      return;
+    }
+    Object.keys(sport).forEach((k) => { if (k in bag) bag[k] = clamp(bag[k] + sport[k], 0, 100); });
+  }
+
+  // BitLife always hands you a choice when the year turns. If the deck
+  // missed, build a short card from whatever this life is doing.
+  function yearCard(state) {
+    const ch = state.char;
+    const rng = RTP.rng;
+    const alive = (ch.relationships || []).filter((r) => r.alive);
+    const rel = alive.length ? rng.pick(alive).name : 'someone';
+    const pool = [];
+    if (ch.criminal && ch.criminal.inPrison) {
+      pool.push({ title: 'Inside', emoji: '🔒', type: 'crime', text: 'A year on the block. Someone wants a favor.', choices: [
+        { text: 'Keep your head down', eff: { happiness: -2, karma: 1 } },
+        { text: 'Do the favor', eff: { happiness: 2, karma: -3, health: -2 } },
+        { text: 'Tell the guards', eff: { karma: 2, happiness: -4 } }
+      ] });
+    }
+    if (ch.education && ch.education.inSchool) {
+      const g = ch.education.grades != null ? ch.education.grades : 50;
+      pool.push({ w: 5, title: 'Report Card', emoji: '🎓', type: 'school', text: 'Report card day. Grades are ' + g + '.', choices: [
+        { text: 'Study tonight', out: 'You studied. Grades and performance went up.', eff: { smarts: 2, happiness: -2 }, school: { grades: 6, effort: 5 } },
+        { text: 'Shrug', out: 'You shrugged. Performance slipped.', eff: { happiness: 1 }, school: { effort: -4 } },
+        { text: 'Party instead', out: 'You partied. The grades felt it.', eff: { happiness: 4, karma: -1 }, school: { grades: -5, effort: -6 } }
+      ] });
+      pool.push({ w: 4, title: 'Class', emoji: '📚', type: 'school', text: 'The teacher calls on you and you were not listening.', choices: [
+        { text: 'Guess', out: 'You guessed. It was close enough to be embarrassing.', eff: { happiness: 1 }, school: { grades: -2 } },
+        { text: 'Admit it', out: 'You admitted it. The teacher nodded.', eff: { karma: 1 }, school: { effort: 3 } },
+        { text: 'Make a joke', out: 'The class laughed. Your performance did not.', eff: { happiness: 2 }, school: { effort: -2 } }
+      ] });
+    }
+    if (ch.education && ch.education.team) {
+      const t = ch.education.team;
+      pool.push({ w: 6, title: t.name, emoji: t.emoji || '🏅', type: 'school', text: 'Game day for ' + t.name + '. The coach is staring.', choices: [
+        { text: 'Play hard', out: 'You played hard. A stat went up.', eff: { happiness: 2, health: -1 }, sport: 6 },
+        { text: 'Play safe', out: 'You played safe and stayed healthy.', eff: { happiness: 1 }, sport: 2 },
+        { text: 'Show off', out: 'You showed off. The coach was not impressed.', eff: { happiness: 3, karma: -1 }, sport: -3 }
+      ] });
+    }
+    if (ch.job && !(ch.criminal && ch.criminal.inPrison)) {
+      pool.push({ w: 5, title: 'Review', emoji: '💼', type: 'money', text: 'Your boss pulls you aside about ' + ch.job.title + '.', choices: [
+        { text: 'Take the note', out: 'You took the note. Performance went up.', eff: { happiness: -1 }, job: { performance: 4 } },
+        { text: 'Argue', out: 'You argued. Performance dropped.', eff: { happiness: -3 }, job: { performance: -6 } },
+        { text: 'Ask for more work', out: 'You asked for more work. Both bars moved.', eff: { happiness: -2 }, job: { performance: 6, extra: 3 } }
+      ] });
+    }
+    const bank = (RTP.data && RTP.data.yearCards) || [];
+    ch.flags = ch.flags || {};
+    bank.forEach((card) => { if (yearCardFits(ch, card)) pool.push(card); });
+    if (!pool.length) {
+      pool.push({ w: 1, title: 'Year', emoji: '📅', type: 'event', text: rel + ' asks how the year is going.', choices: [
+        { text: 'Tell the truth', out: 'You told the truth. It felt better.', eff: { happiness: 3, karma: 1 } },
+        { text: 'Change the subject', out: 'You changed the subject.', eff: { happiness: 1 } },
+        { text: 'Complain', out: 'You complained. The mood dropped.', eff: { happiness: -2 } }
+      ] });
+    }
+    let pickFrom = pool.filter((c) => c.title !== ch.flags.lastCard);
+    if (!pickFrom.length) pickFrom = pool;
+    const card = rng.weighted(pickFrom, (c) => c.w || 1);
+    ch.flags.lastCard = card.title;
+    return bakeYearCard(state, card);
+  }
+
+  function yearCardFits(ch, card) {
+    if (card.min != null && ch.age < card.min) return false;
+    if (card.max != null && ch.age > card.max) return false;
+    if (card.school && !(ch.education && ch.education.inSchool)) return false;
+    if (card.job && !ch.job) return false;
+    if (card.team && !(ch.education && ch.education.team)) return false;
+    if (card.prison && !(ch.criminal && ch.criminal.inPrison)) return false;
+    if (card.free && ch.criminal && ch.criminal.inPrison) return false;
+    return true;
+  }
+
+  function bakeYearCard(state, card) {
+    const ch = state.char;
+    const rng = RTP.rng;
+    const choices = (card.choices || []).map((c) => {
+      const next = { text: c.text, out: c.out };
+      if (c.eff) next.eff = Object.assign({}, c.eff);
+      if (c.school) next.school = c.school;
+      if (c.job) next.job = c.job;
+      if (c.sport) next.sport = c.sport;
+      if (c.outcomes) next.outcomes = c.outcomes;
+      if (c.cash) {
+        let n = rng.int(c.cash[0], c.cash[1]);
+        if (n < 0) n = -Math.min(Math.max(0, ch.money), -n);
+        next.eff = next.eff || {};
+        next.eff.money = (next.eff.money || 0) + n;
+      }
+      return next;
+    });
+    return { id: 'year_' + ch.age + '_' + (card.title || 'x'), title: card.title, emoji: card.emoji, type: card.type || 'event', text: card.text, choices: choices };
   }
 
   // Resolve a choice the player made on an interactive event.
   function resolveChoice(state, event, choice) {
-    let outcomeText = choice.text;
+    let outcomeText = choice.out || choice.text;
     let eff = choice.eff;
+    let extra = choice;
     if (choice.outcomes && choice.outcomes.length) {
       const o = RTP.rng.weighted(choice.outcomes, (x) => x.w || 1);
       eff = o.eff;
       outcomeText = o.text || outcomeText;
+      if (o.school || o.job || o.sport) extra = o;
     }
     if (eff) applyEffect(state, eff, { cause: event.cause });
+    applyChoiceExtras(state, extra);
     log(state, resolveText(state, outcomeText), event.type || 'event');
     save(state);
     emit('state', state);
@@ -934,6 +1061,20 @@
     if (patch.healAll) { ch.conditions = []; ch.stats.health = 100; }
     if (patch.clearRecord) { ch.criminal.record = []; ch.criminal.inPrison = false; ch.criminal.sentence = 0; ch.criminal.notoriety = 0; }
     if (patch.revive && !ch.alive) { ch.alive = true; ch.causeOfDeath = null; ch.stats.health = Math.max(ch.stats.health, 60); }
+    if (patch.school && ch.education) {
+      if (patch.school.grades != null) ch.education.grades = clamp(Math.round(patch.school.grades), 0, 100);
+      if (patch.school.effort != null) ch.education.effort = clamp(Math.round(patch.school.effort), 0, 100);
+    }
+    if (patch.jobbar && ch.job) {
+      if (patch.jobbar.performance != null) ch.job.performance = clamp(Math.round(patch.jobbar.performance), 0, 100);
+      if (patch.jobbar.extra != null && ch.job.extra) ch.job.extra.value = clamp(Math.round(patch.jobbar.extra), 0, 100);
+    }
+    if (patch.sport && ch.education && ch.education.team && ch.education.team.stats) {
+      Object.keys(patch.sport).forEach((k) => { if (k in ch.education.team.stats) ch.education.team.stats[k] = clamp(Math.round(patch.sport[k]), 0, 100); });
+    }
+    if (patch.jsport && ch.job && ch.job.sportStats) {
+      Object.keys(patch.jsport).forEach((k) => { if (k in ch.job.sportStats) ch.job.sportStats[k] = clamp(Math.round(patch.jsport[k]), 0, 100); });
+    }
     emit('state', state); save(state);
   }
 

@@ -24,10 +24,15 @@
   const eduSystem = {
     yearly(state, yearLog) {
       const ch = state.char, ed = ch.education;
+      if (ed.inSchool) {
+        ensureSchoolBars(ch);
+        ed.grades = clamp(ed.grades + rng().int(-5, 3) + (ed.effort >= 65 ? 2 : -1), 0, 100);
+        ed.effort = clamp(ed.effort + rng().int(-6, 2), 0, 100);
+      }
       // auto-enroll & graduate through K-12
       const stage = SCHOOL_STAGES.find((s) => ch.age >= s.start && ch.age <= s.end);
       if (stage && !ed.dropout) {
-        if (ed.stage !== stage.id) { ed.stage = stage.id; ed.inSchool = true; ed.schoolType = stage.name; }
+        if (ed.stage !== stage.id) { ed.stage = stage.id; ed.inSchool = true; ed.schoolType = stage.name; ensureSchoolBars(ch); }
         teamYear(state, yearLog);
         if (ch.age === stage.end) {
           // graduation
@@ -62,21 +67,29 @@
       if (ed.team) return { ok: false, text: 'You are already on ' + ed.team.name + '.' };
       const stat = ch.stats[team.stat] || 50;
       const score = stat * 0.55 + rng().int(0, 45);
-      if (score < 48) return { ok: false, text: team.emoji + ' Cut from ' + team.name + '.' };
-      ed.team = { id: team.id, name: team.name, emoji: team.emoji, stat: team.stat, skill: clamp(Math.round(stat * 0.55), 25, 85), years: 0, captain: false };
+      if (score < 36) return { ok: false, text: team.emoji + ' Cut from ' + team.name + '.' };
+      ed.team = { id: team.id, name: team.name, emoji: team.emoji, stat: team.stat, skill: 40, years: 0, captain: false, stats: {}, trained: {} };
+      fillSport(ed.team, SPORT_STATS[team.id], clamp(Math.round(stat * 0.45), 20, 70));
+      ed.team.skill = sportAvg(ed.team.stats);
       return { ok: true, text: team.emoji + ' You made ' + team.name + '.' };
     },
-    practice(state) {
+    train(state, key) {
       const ch = state.char, ed = ch.education;
       if (!ed.team) return { ok: false, text: 'You are not on a team.' };
-      if (ed.team.practiced === ch.age) return { ok: false, text: 'You already practiced this year.' };
-      ed.team.practiced = ch.age;
-      ed.team.skill = clamp(ed.team.skill + rng().int(3, 8), 1, 100);
-      const bump = {};
-      bump[ed.team.stat] = rng().int(1, 3);
-      bump.happiness = -1;
-      E().applyEffect(state, bump);
-      return { ok: true, text: ed.team.emoji + ' Practice done. Skill ' + ed.team.skill + '.' };
+      ensureTeamStats(ch);
+      const pack = SPORT_STATS[ed.team.id] || [];
+      if (!pack.some((row) => row[0] === key)) return { ok: false, text: 'That stat is not on this team.' };
+      ed.team.trained = ed.team.trained || {};
+      if (ed.team.trained[key] === ch.age) return { ok: false, text: 'Already trained that this year.' };
+      ed.team.trained[key] = ch.age;
+      ed.team.stats[key] = clamp((ed.team.stats[key] || 0) + rng().int(4, 9), 0, 100);
+      ed.team.skill = sportAvg(ed.team.stats);
+      E().applyEffect(state, { happiness: -1, health: 1 });
+      const label = (pack.find((row) => row[0] === key) || [])[1] || key;
+      return { ok: true, text: ed.team.emoji + ' ' + label + ' is now ' + ed.team.stats[key] + '.' };
+    },
+    practice(state) {
+      return { ok: false, text: 'Tap a stat and train it.' };
     },
     leaveTeam(state) {
       const ed = state.char.education;
@@ -99,9 +112,15 @@
       return { ok: true, text: `Enrolled in university (${ed._uniField}). Tuition: ${ch.currency}${fmt(cost)}/yr.` };
     },
     study(state) {
-      if (!state.char.education.inSchool) return { ok: false, text: 'You are not in school.' };
-      E().applyEffect(state, { smarts: rng().int(2, 5), happiness: -1 });
-      return { ok: true, text: 'You hit the books. Smarts improved.' };
+      const ch = state.char, ed = ch.education;
+      if (!ed.inSchool) return { ok: false, text: 'You are not in school.' };
+      ensureSchoolBars(ch);
+      const g = rng().int(4, 8);
+      const p = rng().int(3, 7);
+      ed.grades = clamp(ed.grades + g, 0, 100);
+      ed.effort = clamp(ed.effort + p, 0, 100);
+      E().applyEffect(state, { smarts: rng().int(1, 3), happiness: -1 });
+      return { ok: true, text: '📚 Grades ' + ed.grades + ' · Performance ' + ed.effort + '.' };
     },
     dropOut(state) {
       const ed = state.char.education;
@@ -140,15 +159,43 @@
       const need = (base.reqSmarts || 30);
       const score = ch.stats.smarts * 0.6 + ch.stats.looks * 0.2 + rng().int(0, 40);
       if (score < need) return { ok: false, text: `You interviewed for ${base.title} but didn't get an offer.` };
-      ch.job = { id: base.id, title: base.title, emoji: base.emoji || '💼', company: jobOffer.company || companyName(base), category: base.category, salary: jobOffer.salary || jobSalary(base), level: 1, performance: 50, years: 0 };
+      ch.job = { id: base.id, title: base.title, emoji: base.emoji || '💼', company: jobOffer.company || companyName(base), category: base.category, salary: jobOffer.salary || jobSalary(base), level: 1, performance: rng().int(35, 60), years: 0 };
+      ensureJobBars(ch);
+      if (isSportJob(ch.job)) fillJobSport(ch.job, clamp(Math.round(ch.stats.health * 0.4 + 15), 20, 70));
       ch.salary = ch.job.salary;
       return { ok: true, text: `Hired as ${base.title} at ${ch.job.company} for ${ch.currency}${fmt(ch.job.salary)}/yr!` };
     },
+    yearly(state) {
+      const ch = state.char, j = ch.job;
+      if (!j || ch.criminal.inPrison) return;
+      ensureJobBars(ch);
+      j.performance = clamp(j.performance + rng().int(-4, 2), 0, 100);
+      if (j.extra && !isSportJob(j)) j.extra.value = clamp(j.extra.value + rng().int(-3, 2), 0, 100);
+      if (j.sportStats) Object.keys(j.sportStats).forEach((k) => { j.sportStats[k] = clamp(j.sportStats[k] + rng().int(-2, 1), 0, 100); });
+    },
+    train(state, key) {
+      const ch = state.char, j = ch.job;
+      if (!j || !isSportJob(j)) return { ok: false, text: 'This job has no sport stats.' };
+      fillJobSport(j, j.performance || 40);
+      const pack = jobSportPack(j);
+      if (!pack.some((row) => row[0] === key)) return { ok: false, text: 'Not a stat on this job.' };
+      j.trained = j.trained || {};
+      if (j.trained[key] === ch.age) return { ok: false, text: 'Already trained that this year.' };
+      j.trained[key] = ch.age;
+      j.sportStats[key] = clamp(j.sportStats[key] + rng().int(4, 9), 0, 100);
+      j.performance = clamp(j.performance + 1, 0, 100);
+      E().applyEffect(state, { happiness: -1, health: 1 });
+      const label = (pack.find((row) => row[0] === key) || [])[1] || key;
+      return { ok: true, text: (j.emoji || '🏅') + ' ' + label + ' is now ' + j.sportStats[key] + '.' };
+    },
     workHarder(state) {
-      if (!state.char.job) return { ok: false, text: 'You are unemployed.' };
-      state.char.job.performance = clamp(state.char.job.performance + rng().int(3, 9), 0, 100);
+      const j = state.char.job;
+      if (!j) return { ok: false, text: 'You are unemployed.' };
+      ensureJobBars(state.char);
+      j.performance = clamp(j.performance + rng().int(4, 9), 0, 100);
+      if (j.extra && !isSportJob(j)) j.extra.value = clamp(j.extra.value + rng().int(2, 6), 0, 100);
       E().applyEffect(state, { happiness: -2, health: -1 });
-      return { ok: true, text: 'You put in extra hours. Performance up.' };
+      return { ok: true, text: 'Performance ' + j.performance + '.' };
     },
     askRaise(state) {
       const j = state.char.job;
@@ -531,6 +578,73 @@
   };
   function recomputeEmpire(ch) { ch.power.business.empireValue = ch.power.business.companies.reduce((s, b) => s + b.value, 0); }
 
+  function ensureSchoolBars(ch) {
+    const ed = ch.education;
+    if (!ed) return;
+    if (ed.grades == null) ed.grades = clamp(Math.round((ch.stats.smarts || 50) * 0.65 + 15), 8, 96);
+    if (ed.effort == null) ed.effort = clamp(Math.round(40 + (ch.stats.smarts || 50) * 0.25), 10, 90);
+  }
+  function sportAvg(stats) {
+    const vals = Object.keys(stats || {}).map((k) => stats[k]);
+    if (!vals.length) return 40;
+    return Math.round(vals.reduce((s, n) => s + n, 0) / vals.length);
+  }
+  function fillSport(holder, pack, base) {
+    holder.stats = holder.stats || {};
+    (pack || []).forEach((row) => {
+      if (holder.stats[row[0]] == null) holder.stats[row[0]] = clamp(base + rng().int(-8, 10), 5, 90);
+    });
+  }
+  function ensureTeamStats(ch) {
+    const t = ch.education && ch.education.team;
+    if (!t) return;
+    fillSport(t, SPORT_STATS[t.id] || SPORT_STATS.soccer, t.skill || 40);
+    t.skill = sportAvg(t.stats);
+  }
+  const JOB_EXTRA = {
+    Service: ['Customers', '🙂'], Retail: ['Sales', '🛒'], Labor: ['Stamina', '💪'], Trades: ['Craft', '🔧'],
+    Business: ['Reputation', '🤝'], Finance: ['Accuracy', '📊'], Medical: ['Skill', '🩺'], Tech: ['Skill', '💻'],
+    Science: ['Research', '🔬'], Education: ['Teaching', '🍎'], Entertainment: ['Popularity', '⭐'], Media: ['Reach', '📣'],
+    Legal: ['Skill', '⚖️'], Public: ['Respect', '🏛️'], Outdoors: ['Stamina', '🌲'], Teen: ['Hustle', '🕒'],
+    Aviation: ['Focus', '✈️'], Design: ['Taste', '🎨'], Engineering: ['Skill', '🛠️'], Sports: ['Fitness', '🏅']
+  };
+  const SPORT_STATS = {
+    soccer: [['pace', 'Pace', '🏃'], ['shot', 'Shooting', '🎯'], ['pass', 'Passing', '👟'], ['def', 'Defense', '🛡️'], ['stam', 'Stamina', '💨'], ['drib', 'Dribbling', '🪄'], ['vis', 'Vision', '👀']],
+    basketball: [['shot', 'Shooting', '🎯'], ['handle', 'Handles', '🏀'], ['def', 'Defense', '🛡️'], ['ath', 'Athleticism', '🤸'], ['iq', 'IQ', '🧠'], ['reb', 'Rebounding', '🙌'], ['ft', 'Free Throws', '🎯']],
+    swim: [['speed', 'Speed', '⚡'], ['end', 'Endurance', '🫁'], ['tech', 'Technique', '🏊'], ['start', 'Starts', '🚀'], ['turn', 'Turns', '↩️'], ['kick', 'Kick', '🦵'], ['breath', 'Breath', '😮‍💨']],
+    track: [['speed', 'Speed', '⚡'], ['end', 'Endurance', '🫁'], ['form', 'Form', '🏃'], ['start', 'Starts', '🚀'], ['kick', 'Kick', '🔥'], ['hurdle', 'Hurdles', '🧱'], ['pace', 'Pace', '⏱️']],
+    baseball: [['hit', 'Hitting', '⚾'], ['field', 'Fielding', '🧤'], ['arm', 'Arm', '💪'], ['speed', 'Speed', '⚡'], ['eye', 'Eye', '👁️'], ['power', 'Power', '💥'], ['steal', 'Stealing', '🏃']],
+    volleyball: [['hit', 'Hitting', '🏐'], ['serve', 'Serve', '🎾'], ['block', 'Blocking', '🧱'], ['pass', 'Passing', '🙌'], ['jump', 'Jump', '🤸'], ['dig', 'Digs', '🧤'], ['set', 'Setting', '👐']],
+    tennis: [['serve', 'Serve', '🎾'], ['fore', 'Forehand', '👉'], ['back', 'Backhand', '👈'], ['speed', 'Speed', '⚡'], ['focus', 'Focus', '🎯'], ['volley', 'Volley', '🏓'], ['feet', 'Footwork', '👟']],
+    hockey: [['skate', 'Skating', '⛸️'], ['shot', 'Shooting', '🏒'], ['check', 'Checking', '💥'], ['pass', 'Passing', '🎯'], ['stam', 'Stamina', '💨'], ['stick', 'Stick', '🏒'], ['grit', 'Grit', '🪨']],
+    band: [['rhythm', 'Rhythm', '🥁'], ['tone', 'Tone', '🎺'], ['read', 'Reading', '🎼'], ['stage', 'Stage', '🌟'], ['ear', 'Ear', '👂'], ['solo', 'Solo', '🎷'], ['blend', 'Blend', '🎶']],
+    debate: [['arg', 'Argument', '🗣️'], ['rebut', 'Rebuttal', '⚡'], ['calm', 'Composure', '😌'], ['facts', 'Research', '📚'], ['voice', 'Voice', '🎤'], ['speed', 'Speed', '⏱️'], ['wit', 'Wit', '😏']],
+    cheer: [['tumble', 'Tumbling', '🤸'], ['stunt', 'Stunts', '🙌'], ['dance', 'Dance', '💃'], ['voice', 'Voice', '📣'], ['synch', 'Sync', '✨'], ['spirit', 'Spirit', '🔥'], ['flex', 'Flexibility', '🧘']],
+    esports: [['aim', 'Aim', '🎯'], ['strat', 'Strategy', '♟️'], ['react', 'Reaction', '⚡'], ['team', 'Teamwork', '🤝'], ['clutch', 'Clutch', '💎'], ['macro', 'Macro', '🗺️'], ['comms', 'Comms', '🎧']]
+  };
+  const JOB_SPORT = {
+    athlete: [['pace', 'Pace', '🏃'], ['power', 'Power', '💥'], ['skill', 'Skill', '🎯'], ['stam', 'Stamina', '💨'], ['clutch', 'Clutch', '💎'], ['media', 'Media', '📸']],
+    coach: [['tactics', 'Tactics', '📋'], ['motivate', 'Motivation', '📣'], ['fit', 'Fitness', '💪'], ['recruit', 'Recruiting', '👀'], ['adjust', 'Adjustments', '🧠']],
+    trainer: [['program', 'Programming', '📝'], ['motivate', 'Motivation', '📣'], ['form', 'Form', '🏋️'], ['food', 'Nutrition', '🥗'], ['energy', 'Energy', '⚡']],
+    ref: [['judge', 'Judgment', '⚖️'], ['fit', 'Fitness', '🏃'], ['calm', 'Composure', '😌'], ['whistle', 'Whistle', '📣'], ['eyes', 'Eyes', '👁️']],
+    dancer: [['rhythm', 'Rhythm', '🥁'], ['flex', 'Flexibility', '🤸'], ['perform', 'Performance', '🌟'], ['stam', 'Stamina', '💨'], ['style', 'Style', '💃']]
+  };
+  function isSportJob(job) { return !!(job && (job.category === 'Sports' || JOB_SPORT[job.id])); }
+  function jobSportPack(job) { return JOB_SPORT[job.id] || JOB_SPORT.athlete; }
+  function fillJobSport(job, base) {
+    const pack = jobSportPack(job);
+    job.sportStats = job.sportStats || {};
+    pack.forEach((row) => { if (job.sportStats[row[0]] == null) job.sportStats[row[0]] = clamp(base + rng().int(-8, 10), 5, 90); });
+  }
+  function ensureJobBars(ch) {
+    const j = ch.job;
+    if (!j) return;
+    if (j.performance == null) j.performance = 50;
+    if (isSportJob(j)) { fillJobSport(j, j.performance); return; }
+    const spec = JOB_EXTRA[j.category] || ['Skill', '🛠️'];
+    if (!j.extra || j.extra.label !== spec[0]) j.extra = { label: spec[0], emoji: spec[1], value: j.extra && j.extra.value != null ? j.extra.value : rng().int(30, 55) };
+  }
+
   const TEAMS = [
     { id: 'soccer', name: 'Soccer', emoji: '⚽', stat: 'health' },
     { id: 'basketball', name: 'Basketball', emoji: '🏀', stat: 'health' },
@@ -557,7 +671,12 @@
       return;
     }
     t.years = (t.years || 0) + 1;
-    t.skill = clamp((t.skill || 40) + rng().int(-3, 7), 1, 100);
+    ensureTeamStats(ch);
+    Object.keys(t.stats).forEach((k) => {
+      const trained = t.trained && t.trained[k] === ch.age;
+      t.stats[k] = clamp(t.stats[k] + (trained ? 0 : rng().int(-2, 1)), 0, 100);
+    });
+    t.skill = sportAvg(t.stats);
     if (rng().chance(0.07)) {
       E().applyEffect(state, { health: -8, happiness: -4 });
       yearLog.push({ text: t.emoji + ' Injury in ' + t.name + '. You sat out.', type: 'health' });
@@ -684,6 +803,10 @@
   };
 
   // expose
+  eduSystem.statPack = SPORT_STATS;
+  careerSystem.jobSport = JOB_SPORT;
+  careerSystem.isSport = isSportJob;
+  careerSystem.sync = ensureJobBars;
   RTP.eduSystem = eduSystem;
   RTP.careerSystem = careerSystem;
   RTP.crimeSystem = crimeSystem;
