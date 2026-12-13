@@ -19,8 +19,10 @@ const URL = 'http://localhost:8731/';
   log('Title screen: "' + title + '"');
   await page.screenshot({ path: 'test/shot-title.png' });
 
-  // 2. Start a life
+  // 2. Start a life (challenge picker, then begin)
   await page.click('#newLifeBtn');
+  await page.waitForSelector('#beginLife');
+  await page.click('#beginLife');
   await page.waitForSelector('#ageBtn');
   log('Game started. Sub: ' + (await page.textContent('#subline')));
 
@@ -60,7 +62,7 @@ const URL = 'http://localhost:8731/';
     await page.screenshot({ path: 'test/shot-game.png' });
     // exercise a couple real actions
     await page.click('.cat[data-cat="activities"]');
-    await page.waitForSelector('#overlay');
+    await page.waitForSelector('#overlay [data-act], #overlay h2');
     const actBtn = await page.$('#overlay [data-act]');
     if (actBtn) { await actBtn.click(); log('  did an activity OK'); }
     await page.evaluate(() => { const o = document.getElementById('overlay'); if (o) o.remove(); });
@@ -78,7 +80,7 @@ const URL = 'http://localhost:8731/';
     await page.evaluate(() => { const o = document.getElementById('overlay'); if (o) o.remove(); });
 
     // NEW: Love -> Meet Someone
-    await page.click('.cat[data-cat="love"]');
+    await page.click('.cat[data-cat="people"]');
     await page.waitForSelector('#overlay [data-a="meet"]');
     await page.click('#overlay [data-a="meet"]');
     log('  Met someone new OK');

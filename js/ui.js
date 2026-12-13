@@ -11,71 +11,217 @@
   const app = () => document.getElementById('app');
   let state = null;
   let eventQueue = [];
+  let cashShown = null;
+  let pendingChallenge = null;
+  let pendingChaos = 'normal';
 
   const esc = (s) => String(s == null ? '' : s).replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
 
   // ---------------------------------------------------------------------
   //  TITLE / START
   // ---------------------------------------------------------------------
+  let pendingSlot = 0;
+
+  function creatorCountries() {
+    const preferred = ['United States', 'Hong Kong', 'China', 'United Kingdom'];
+    const all = RTP.data.countries || [];
+    const first = preferred.map((n) => all.find((c) => c.name === n)).filter(Boolean);
+    const rest = all.filter((c) => preferred.indexOf(c.name) === -1).slice().sort((a, b) => a.name.localeCompare(b.name));
+    return first.concat(rest);
+  }
+
+  function nameOrigins() {
+    const names = RTP.data.names || {};
+    const preferred = ['United States', 'Hong Kong', 'China', 'United Kingdom'];
+    const keys = Object.keys(names).filter((k) => k !== 'default');
+    const first = preferred.filter((n) => keys.indexOf(n) !== -1);
+    const rest = keys.filter((k) => first.indexOf(k) === -1).sort((a, b) => a.localeCompare(b));
+    return first.concat(rest);
+  }
+
   function showTitle() {
-    const hasSave = E().hasSave();
+    app().classList.remove('unhinged');
+    const summaries = E().slotSummaries();
+    const firstEmpty = summaries.findIndex((s) => s.empty);
+    const challengeName = (id) => {
+      const c = (RTP.Meta.CHALLENGES || []).find((x) => x.id === id);
+      return c ? c.name : '';
+    };
     app().innerHTML = `
-      <div class="screen" id="title">
-        <div class="crown">👑</div>
-        <div class="title">Rise to Power</div>
-        <div class="tagline">From a newborn nobody to ruler of nations. Live, scheme, build a dynasty — and seize the world. 100% free.</div>
-        ${hasSave ? `<button class="big-btn" id="continueBtn">Continue Life</button>` : ''}
-        <button class="big-btn ${hasSave ? 'ghost' : ''}" id="newLifeBtn">New Life</button>
-        <button class="big-btn ghost" id="customBtn">Custom Character</button>
-        <div class="fineprint">Open-source • No paywalls • Everything unlocked</div>
+      <div class="screen menu-screen" id="title">
+        <div class="crown">🎲</div>
+        <div class="title">LifeRoll</div>
+        <div class="tagline">Five slots. Pick a life, or start a new one.</div>
+        <div class="slots">
+          ${summaries.map((s) => s.empty ? `
+            <button class="slot-card empty" data-new="${s.i}" ${s.i === firstEmpty ? 'id="newLifeBtn"' : ''}>
+              <div class="who-line">Slot ${s.i + 1}</div>
+              <div class="meta">Empty · New life</div>
+            </button>` : `
+            <div class="slot-card">
+              <div class="who-line">${s.flag || ''} ${esc(s.name)}</div>
+              <div class="meta">Slot ${s.i + 1} · Age ${s.age} · ${esc(s.city || '')}${s.city ? ', ' : ''}${esc(s.country || '')}</div>
+              <div class="meta">${s.alive ? 'Alive' : 'Dead'}${s.gen > 1 ? ' · Gen ' + s.gen : ''}${s.challenge ? ' · ' + esc(challengeName(s.challenge)) : ''}${s.chaos === 'unhinged' ? ' · Unhinged' : ''} · ${esc(s.currency || '')}${fmt(s.money || 0)}</div>
+              <div class="slot-actions">
+                <button class="btn" data-play="${s.i}">Play</button>
+                <button class="btn ghost" data-del="${s.i}">Delete</button>
+              </div>
+            </div>`).join('')}
+        </div>
+        <button class="big-btn ghost" id="ribbonBtn">Ribbons</button>
+        <div class="fineprint">Free to play. Based on Rise to Power (MIT).</div>
       </div>`;
-    if (hasSave) $('#continueBtn').onclick = () => { state = E().load(); RTP._state = state; renderGame(); };
-    $('#newLifeBtn').onclick = () => startNewLife({});
-    $('#customBtn').onclick = customCharacterSheet;
+    app().querySelectorAll('[data-new]').forEach((b) => (b.onclick = () => showCreator(+b.dataset.new)));
+    app().querySelectorAll('[data-play]').forEach((b) => (b.onclick = () => playSlot(+b.dataset.play)));
+    app().querySelectorAll('[data-del]').forEach((b) => (b.onclick = () => confirmDelete(+b.dataset.del)));
+    $('#ribbonBtn').onclick = () => ribbonSheet(true);
+  }
+
+  function playSlot(i) {
+    state = E().load(i);
+    if (!state) return;
+    RTP._state = state;
+    ensureSettings();
+    cashShown = null;
+    if (!state.char.alive) showDeath();
+    else renderGame();
+  }
+
+  function confirmDelete(i) {
+    const s = E().slotSummaries()[i];
+    openSheet(`
+      <h2>Delete slot ${i + 1}?</h2>
+      <div class="lead">${s && !s.empty ? esc(s.name) + ' will be erased from this browser.' : 'This slot is already empty.'}</div>
+      <div class="btn-row"><button class="btn danger" id="delYes">Delete</button><button class="btn ghost" id="delNo">Cancel</button></div>
+    `);
+    $('#delYes').onclick = () => { E().setSlot(i); E().wipe(); closeSheet(); showTitle(); };
+    $('#delNo').onclick = () => { closeSheet(); };
+  }
+
+  function showCreator(slotIndex) {
+    pendingSlot = slotIndex;
+    pendingChallenge = null;
+    pendingChaos = 'normal';
+    const countries = creatorCountries();
+    const origins = nameOrigins();
+    const challenges = [{ id: '', name: 'Just Live', blurb: 'No win condition.' }].concat(RTP.Meta.CHALLENGES);
+    const statSlider = (k, label, min, max, value) => `<label class="form-lab">${label}</label><div class="stat"><div class="lab"><span id="sl_${k}">${value}</span></div><input class="god-range" type="range" min="${min}" max="${max}" value="${value}" data-stat="${k}"></div>`;
+    app().innerHTML = `
+      <div class="screen creator" id="setup">
+        <div class="title" style="font-size:1.6rem">New Life</div>
+        <div class="tagline">Slot ${slotIndex + 1}. Choose who you are and where you start.</div>
+        <div class="creator-form">
+          <label class="form-lab" for="cSex">Gender</label>
+          <select class="field" id="cSex"><option value="male">Male</option><option value="female">Female</option></select>
+          <label class="form-lab" for="cOrigin">Name origin</label>
+          <select class="field" id="cOrigin">${origins.map((n) => `<option>${esc(n)}</option>`).join('')}</select>
+          <label class="form-lab" for="cFirst">Name</label>
+          <input class="field" id="cFirst" placeholder="First name" />
+          <input class="field" id="cLast" placeholder="Last name" />
+          <button class="btn ghost" id="rollName" type="button">Roll a name</button>
+          <label class="form-lab" for="cCountry">Country</label>
+          <select class="field" id="cCountry">${countries.map((c) => `<option value="${esc(c.name)}">${c.flag || ''} ${esc(c.name)}</option>`).join('')}</select>
+          <label class="form-lab" id="placeLab" for="cPlace">State</label>
+          <select class="field" id="cPlace"></select>
+          <div class="section-title">Stats</div>
+          ${statSlider('happiness', 'Happiness', 0, 100, 70)}
+          ${statSlider('health', 'Health', 0, 100, 80)}
+          ${statSlider('smarts', 'Smarts', 0, 100, 50)}
+          ${statSlider('looks', 'Looks', 0, 100, 50)}
+          ${statSlider('karma', 'Karma', -100, 100, 0)}
+          <div class="btn-row"><button class="btn ghost" id="rollStats" type="button">Randomize stats</button></div>
+          <div class="section-title">Challenge</div>
+          ${challenges.map((c) => `<button class="choice ${c.id ? '' : 'on'}" data-ch="${c.id}" type="button"><span><b>${esc(c.name)}</b><div class="meta">${esc(c.blurb)}</div></span></button>`).join('')}
+          <div class="btn-row" style="margin:8px 0 14px">
+            <button class="btn" id="modeNormal" type="button">Normal</button>
+            <button class="btn ghost" id="modeWild" type="button">Unhinged</button>
+          </div>
+          <button class="big-btn" id="beginLife" type="button">Begin Life</button>
+          <button class="big-btn ghost" id="backTitle" type="button">Back</button>
+        </div>
+      </div>`;
+    const fillPlaces = () => {
+      const c = countries.find((x) => x.name === $('#cCountry').value) || countries[0];
+      $('#placeLab').textContent = (c && c.placeLabel) || 'Place';
+      const places = (c && c.cities) || [];
+      $('#cPlace').innerHTML = places.map((p) => `<option>${esc(p)}</option>`).join('');
+    };
+    const paint = () => {
+      const current = pendingChallenge || '';
+      app().querySelectorAll('[data-ch]').forEach((b) => b.classList.toggle('on', b.dataset.ch === current));
+      $('#modeNormal').className = 'btn' + (pendingChaos === 'normal' ? '' : ' ghost');
+      $('#modeWild').className = 'btn' + (pendingChaos === 'unhinged' ? '' : ' ghost');
+    };
+    fillPlaces();
+    $('#cCountry').onchange = fillPlaces;
+    app().querySelectorAll('.god-range').forEach((r) => (r.oninput = () => { $('#sl_' + r.dataset.stat).textContent = r.value; }));
+    $('#rollName').onclick = () => {
+      const sex = $('#cSex').value === 'female' ? 'female' : 'male';
+      const origin = $('#cOrigin').value || $('#cCountry').value;
+      const pool = (RTP.data.names && (RTP.data.names[origin] || RTP.data.names.default)) || { male: ['Alex'], female: ['Sam'], last: ['Lee'] };
+      const firsts = sex === 'female' ? (pool.female || pool.male) : (pool.male || pool.female);
+      $('#cFirst').value = RTP.rng.pick(firsts || ['Jordan']);
+      $('#cLast').value = RTP.rng.pick(pool.last || ['Smith']);
+    };
+    $('#rollStats').onclick = () => {
+      const roll = { happiness: RTP.rng.int(35, 95), health: RTP.rng.int(40, 100), smarts: RTP.rng.int(5, 95), looks: RTP.rng.int(5, 95), karma: RTP.rng.int(-20, 20) };
+      app().querySelectorAll('.god-range').forEach((r) => { r.value = roll[r.dataset.stat]; $('#sl_' + r.dataset.stat).textContent = r.value; });
+    };
+    app().querySelectorAll('[data-ch]').forEach((b) => (b.onclick = () => { pendingChallenge = b.dataset.ch || null; paint(); }));
+    $('#modeNormal').onclick = () => { pendingChaos = 'normal'; paint(); };
+    $('#modeWild').onclick = () => { pendingChaos = 'unhinged'; paint(); };
+    $('#beginLife').onclick = () => {
+      const stats = {};
+      app().querySelectorAll('.god-range').forEach((r) => { stats[r.dataset.stat] = +r.value; });
+      startNewLife({
+        slot: pendingSlot,
+        first: $('#cFirst').value.trim() || null,
+        last: $('#cLast').value.trim() || null,
+        sex: $('#cSex').value,
+        nameOrigin: $('#cOrigin').value || null,
+        country: $('#cCountry').value || null,
+        city: $('#cPlace').value || null,
+        stats: stats,
+        challenge: pendingChallenge,
+        chaos: pendingChaos
+      });
+    };
+    $('#backTitle').onclick = showTitle;
   }
 
   function startNewLife(opts) {
+    opts = opts || {};
+    E().setSlot(opts.slot != null ? opts.slot : pendingSlot);
     state = E().newState(opts);
+    state.settings.chaos = opts.chaos === 'unhinged' ? 'unhinged' : 'normal';
+    state.settings.challenge = opts.challenge || null;
     RTP._state = state;
     E().createCharacter(state, opts);
+    E().save(state);
+    cashShown = null;
     renderGame();
-  }
-
-  function customCharacterSheet() {
-    const countries = (RTP.data.countries || []).map((c) => c.name);
-    openSheet(`
-      <h2>👶 Custom Character</h2>
-      <div class="lead">Design your origin. Everything else is up to fate.</div>
-      <input class="field" id="cFirst" placeholder="First name (optional)" />
-      <input class="field" id="cLast" placeholder="Last name (optional)" />
-      <select class="field" id="cSex"><option value="">Random sex</option><option value="male">Male</option><option value="female">Female</option></select>
-      <select class="field" id="cOrient"><option value="">Random orientation</option><option value="straight">Straight</option><option value="gay">Gay</option><option value="bisexual">Bisexual</option></select>
-      <select class="field" id="cCountry"><option value="">Random country</option>${countries.map((c) => `<option>${esc(c)}</option>`).join('')}</select>
-      <div class="btn-row"><button class="btn" id="cStart">Begin Life</button><button class="btn ghost" id="cCancel">Cancel</button></div>
-    `);
-    $('#cStart').onclick = () => {
-      const opts = { first: $('#cFirst').value.trim() || null, last: $('#cLast').value.trim() || null, sex: $('#cSex').value || null, orientation: $('#cOrient').value || null, country: $('#cCountry').value || null };
-      closeSheet(); startNewLife(opts);
-    };
-    $('#cCancel').onclick = closeSheet;
   }
 
   // ---------------------------------------------------------------------
   //  MAIN GAME SCREEN
   // ---------------------------------------------------------------------
-  const CATS = [
-    { id: 'career', ico: '💼', name: 'Career' },
-    { id: 'school', ico: '🎓', name: 'School' },
-    { id: 'love', ico: '❤️', name: 'Love' },
-    { id: 'activities', ico: '🧘', name: 'Activities' },
-    { id: 'assets', ico: '🏠', name: 'Assets' },
-    { id: 'crime', ico: '🔫', name: 'Crime' },
-    { id: 'power', ico: '👑', name: 'Power', power: true },
-    { id: 'military', ico: '🎖️', name: 'Military' }
+  const NAV = [
+    { id: 'activities', ico: '🎯', name: 'Activities' },
+    { id: 'job', ico: '💼', name: 'Job' },
+    { id: 'stuff', ico: '🏠', name: 'Stuff' },
+    { id: 'people', ico: '❤️', name: 'People' }
   ];
 
+  function ensureSettings() {
+    state.settings = state.settings || {};
+    if (state.settings.chaos !== 'unhinged') state.settings.chaos = state.settings.chaos || 'normal';
+  }
+
   function renderGame() {
-    if (state.settings && state.settings.reduceMotion) app().classList.add('reduced');
+    ensureSettings();
+    app().classList.toggle('reduced', !!state.settings.reduceMotion);
+    app().classList.toggle('unhinged', state.settings.chaos === 'unhinged');
+    cashShown = null;
     app().innerHTML = `
       <div class="topbar">
         <div class="who">
@@ -83,17 +229,15 @@
             ${state.dynasty.generation > 1 ? `<span class="gen-badge">GEN ${state.dynasty.generation}</span>` : ''}</div>
           <div class="sub" id="subline"></div>
         </div>
-        <div class="networth"><div class="nv" id="nw"></div><div class="nl">Net Worth</div></div>
+        <div class="networth"><div class="nv" id="nw"></div><div class="nl">Cash</div></div>
         <button class="icon-btn" id="menuBtn" aria-label="Menu">☰</button>
       </div>
       <div class="stats" id="stats"></div>
       <div class="log" id="log"></div>
       <div class="actions">
-        <div class="action-row">
-          <button class="age-btn" id="ageBtn"><small>Age</small><span>+1</span></button>
-          <div class="cat-grid">
-            ${CATS.map((c) => `<button class="cat ${c.power ? 'power' : ''}" data-cat="${c.id}"><span class="ico">${c.ico}</span>${c.name}</button>`).join('')}
-          </div>
+        <button class="age-btn" id="ageBtn">Age</button>
+        <div class="nav">
+          ${NAV.map((c) => `<button class="cat" data-cat="${c.id}"><span class="ico">${c.ico}</span>${c.name}</button>`).join('')}
         </div>
       </div>`;
     $('#ageBtn').onclick = onAgeUp;
@@ -109,15 +253,23 @@
   function openMenu() {
     openSheet(`
       <h2>☰ Menu</h2>
-      <div class="lead">Your life is auto-saved to this browser after every action.</div>
+      <div class="lead">This life auto-saves into its slot after every action.</div>
       <div class="section-title">Tools</div>
       <button class="choice" data-m="god"><span>⚡ God Mode</span><span class="meta">edit your life</span></button>
       <button class="choice" data-m="time"><span>⏪ Go Back in Time</span><span class="meta">${E().canTimeTravel() ? E().timeline().length + ' points' : 'no history yet'}</span></button>
       <button class="choice" data-m="orient"><span>🌈 Sexual Orientation</span><span class="meta">${esc(state.char.orientation)}</span></button>
       <div class="section-title">Game</div>
-      <button class="choice" data-m="newlife"><span>🍼 Start a New Life</span><span class="meta">ends this one</span></button>
+      <button class="choice" data-m="chaos"><span>${state.settings.chaos === 'unhinged' ? '🌪️ Unhinged' : '🌤️ Normal'}</span><span class="meta">tap to switch</span></button>
+      <button class="choice" data-m="ribbons"><span>🏅 Ribbons</span><span class="meta">${RTP.Meta.list().filter((r) => r.owned).length} earned</span></button>
+      <button class="choice" data-m="slots"><span>🗂️ Save Slots</span><span class="meta">switch lives</span></button>
+      <button class="choice" data-m="newlife"><span>🍼 Start a New Life</span><span class="meta">clears this slot</span></button>
     `);
-    const acts = { god: godSheet, time: timeTravelSheet, orient: orientationSheet, newlife: confirmNewLife };
+    const acts = {
+      god: godSheet, time: timeTravelSheet, orient: orientationSheet, newlife: confirmNewLife,
+      slots: () => { E().save(state); closeSheet(); showTitle(); },
+      chaos: () => setChaos(state.settings.chaos === 'unhinged' ? 'normal' : 'unhinged', openMenu),
+      ribbons: () => ribbonSheet()
+    };
     app().querySelectorAll('[data-m]').forEach((b) => (b.onclick = () => acts[b.dataset.m]()));
   }
 
@@ -183,22 +335,53 @@
 
   function renderStats() {
     const ch = state.char;
-    const sub = [`Age ${ch.age}`, ch.job ? ch.job.title : (ch.education.inSchool ? ch.education.schoolType : 'Unemployed'), ch.city || ch.country].filter(Boolean).join(' • ');
-    $('#subline').textContent = sub;
-    $('#nw').textContent = ch.currency + fmt(E().netWorth(ch));
+    const sub = [`Age ${ch.age}`, ch.job ? ch.job.title : (ch.education.inSchool ? ch.education.schoolType : 'Unemployed'), ch.city || ch.country];
+    if (state.settings && state.settings.chaos === 'unhinged') sub.push('Unhinged');
+    const challenge = RTP.Meta.CHALLENGES.find((c) => c.id === (state.settings && state.settings.challenge));
+    if (challenge) sub.push(challenge.name);
+    $('#subline').textContent = sub.filter(Boolean).join(' • ');
+    animateCash(ch.money, ch.currency);
     const defs = [
-      { k: 'health', label: 'Health' }, { k: 'happiness', label: 'Happiness' },
+      { k: 'happiness', label: 'Happiness' }, { k: 'health', label: 'Health' },
       { k: 'smarts', label: 'Smarts' }, { k: 'looks', label: 'Looks' }
     ];
-    let html = defs.map((d) => {
+    const box = $('#stats');
+    if (!box.querySelector('[data-stat="happiness"]')) {
+      box.innerHTML = defs.map((d) => `<div class="stat" data-stat="${d.k}"><div class="lab"><span>${d.label}</span><b>0%</b></div><div class="bar ${d.k}"><i></i></div></div>`).join('')
+        + `<div class="karma-line" id="karmaLine"></div>`;
+    }
+    defs.forEach((d) => {
       const v = ch.stats[d.k];
-      return `<div class="stat ${v < 25 ? 'low' : ''}"><div class="lab"><span>${d.label}</span><b>${v}%</b></div><div class="bar ${d.k}"><i style="width:${v}%"></i></div></div>`;
-    }).join('');
-    // karma + money quick line
+      const row = box.querySelector(`[data-stat="${d.k}"]`);
+      row.classList.toggle('low', v < 25);
+      row.querySelector('b').textContent = v + '%';
+      const fill = row.querySelector('i');
+      requestAnimationFrame(() => { fill.style.width = v + '%'; });
+    });
     const km = ch.stats.karma;
-    html += `<div class="stat"><div class="lab"><span>Karma</span><b>${km > 0 ? '+' : ''}${km}</b></div><div class="bar karma"><i style="width:${Math.abs(km)}%"></i></div></div>`;
-    html += `<div class="stat"><div class="lab"><span>Cash</span><b style="color:var(--gold)">${ch.currency}${fmt(ch.money)}</b></div><div class="bar"><i style="width:${Math.min(100, Math.log10(Math.max(1, ch.money)) * 14)}%;background:var(--grad-power)"></i></div></div>`;
-    $('#stats').innerHTML = html;
+    $('#karmaLine').textContent = `Karma ${km > 0 ? '+' : ''}${km}`;
+  }
+
+  function animateCash(target, currency) {
+    const el = $('#nw');
+    if (!el) return;
+    const from = cashShown == null ? target : cashShown;
+    const dest = Math.round(target);
+    cashShown = dest;
+    if (from === dest) { el.textContent = currency + fmt(dest); el.classList.remove('up', 'down'); return; }
+    el.classList.toggle('up', dest > from);
+    el.classList.toggle('down', dest < from);
+    const start = performance.now();
+    const dur = 420;
+    const step = (now) => {
+      const t = Math.min(1, (now - start) / dur);
+      const eased = 1 - Math.pow(1 - t, 3);
+      const val = Math.round(from + (dest - from) * eased);
+      if ($('#nw') !== el) return;
+      el.textContent = currency + fmt(val);
+      if (t < 1) requestAnimationFrame(step);
+    };
+    requestAnimationFrame(step);
   }
 
   function renderLog(scroll) {
@@ -213,6 +396,8 @@
     const res = E().ageUp(state);
     renderStats();
     renderLog(true);
+    (res.log || []).forEach((l) => noteMoment(l.text, l.type));
+    awardRibbons();
     if (eventQueue.length) { presentNextEvent(); return; }
     if (res.dead) showDeath();
   }
@@ -227,15 +412,19 @@
       <h2>${eventIcon(ev)} ${esc(ev.title || 'Life Event')}</h2>
       <div class="lead">${esc(E().resolveText(state, ev.text))}</div>
       <div id="choices"></div>
-    `, { dismissable: false });
+      <div class="fineprint">${ev._pct ? ev._pct + '% chance this year · ' : ''}Keys 1–4</div>
+    `, { dismissable: false, scenario: true });
     const cbox = $('#choices');
     ev.choices.forEach((ch, i) => {
       const b = document.createElement('button');
       b.className = 'choice';
-      b.innerHTML = `<span>${esc(E().resolveText(state, ch.text))}</span>`;
+      const key = i < 4 ? `<span class="key">${i + 1}</span>` : '';
+      b.innerHTML = `${key}<span>${esc(E().resolveText(state, ch.text))}</span>`;
       b.onclick = () => {
         const out = E().resolveChoice(state, ev, ch);
         renderStats(); renderLog(true);
+        noteMoment(out);
+        awardRibbons();
         closeSheet();
         toast(out);
         setTimeout(() => { if (eventQueue.length) presentNextEvent(); else if (!state.char.alive) showDeath(); }, 250);
@@ -254,21 +443,22 @@
   function openCategory(cat) {
     if (!state.char.alive) return;
     const ch = state.char;
-    if (ch.criminal.inPrison && !['crime', 'activities'].includes(cat)) { toast('You are in prison.'); return; }
-    ({ career: catCareer, school: catSchool, love: catLove, activities: catActivities, assets: catAssets, crime: catCrime, power: catPower, military: catMilitary })[cat]();
+    if (ch.criminal.inPrison && cat !== 'activities') { toast('You are in prison. Open Activities.'); return; }
+    ({ activities: openActivities, job: catCareer, stuff: catAssets, people: catLove })[cat]();
   }
 
   function actionResult(res) {
     renderStats(); renderLog(false);
-    E().save(state); // persist immediately after every action
-    if (res && res.text) toast(res.text);
+    E().save(state);
+    if (res && res.text) { toast(res.text); noteMoment(res.text); }
+    awardRibbons();
     if (state.char && !state.char.alive) { closeSheet(); showDeath(); }
   }
 
   // ---- Career ----
   function catCareer() {
     const ch = state.char;
-    let html = `<h2>💼 Career</h2>`;
+    let html = `<h2>💼 Job</h2>${schoolControlsHtml()}`;
     if (ch.job) {
       html += `<div class="list-item"><div class="li-main"><div class="li-title">${esc(ch.job.title)}</div><div class="li-sub">${esc(ch.job.company)} • Performance ${ch.job.performance}%</div></div><div class="li-val">${ch.currency}${fmt(ch.job.salary)}/yr</div></div>
         <div class="btn-row">
@@ -282,6 +472,7 @@
     }
     html += `<div class="section-title">Job Board</div><div id="jobs"></div>`;
     openSheet(html);
+    bindSchool(() => catCareer());
     if (ch.job) app().querySelectorAll('[data-a]').forEach((b) => (b.onclick = () => {
       const a = b.dataset.a;
       const r = a === 'harder' ? RTP.careerSystem.workHarder(state) : a === 'raise' ? RTP.careerSystem.askRaise(state) : a === 'promote' ? RTP.careerSystem.promote(state) : RTP.careerSystem.quit(state);
@@ -292,7 +483,25 @@
     app().querySelectorAll('[data-job]').forEach((b) => (b.onclick = () => { const r = RTP.careerSystem.apply(state, jobs[+b.dataset.job]); actionResult(r); if (r.ok) catCareer(); }));
   }
 
-  // ---- School ----
+  function schoolControlsHtml() {
+    const ch = state.char, ed = ch.education;
+    let html = `<div class="section-title">School</div><div class="lead">${ed.inSchool ? 'Currently: ' + esc(ed.schoolType) : 'Not enrolled.'}${ed.degrees.length ? ' Degrees: ' + ed.degrees.map(esc).join(', ') : ''}</div><div class="btn-row">`;
+    if (ed.inSchool) html += `<button class="btn" data-s="study">Study Harder</button><button class="btn danger" data-s="drop">Drop Out</button>`;
+    if (ch.age >= 18 && ed.degrees.includes('High School Diploma') && !(ed.inSchool && ed.stage === 'university')) html += `<button class="btn" data-s="uni">Enroll in University</button>`;
+    html += `</div>`;
+    if (!ed.inSchool && ch.age < 6) html += `<div class="lead">You're too young for school.</div>`;
+    return html;
+  }
+  function bindSchool(refresh) {
+    const map = {
+      study: () => RTP.eduSystem.study(state),
+      drop: () => RTP.eduSystem.dropOut(state),
+      uni: () => RTP.eduSystem.enrollUniversity(state, RTP.rng.pick((RTP.data.majors) || [{ field: 'Business', degree: "Bachelor's in Business" }, { field: 'Medicine', degree: 'Pre-Med Degree' }, { field: 'Law', degree: 'Pre-Law Degree' }, { field: 'Engineering', degree: "Bachelor's in Engineering" }, { field: 'Arts', degree: "Bachelor's in Arts" }]))
+    };
+    app().querySelectorAll('[data-s]').forEach((b) => (b.onclick = () => { const r = map[b.dataset.s](); actionResult(r); refresh(); }));
+  }
+
+  // ---- School (kept for direct calls) ----
   function catSchool() {
     const ch = state.char, ed = ch.education;
     let html = `<h2>🎓 Education</h2><div class="lead">${ed.inSchool ? 'Currently: ' + esc(ed.schoolType) : 'Not enrolled.'} ${ed.degrees.length ? '<br>Degrees: ' + ed.degrees.map(esc).join(', ') : ''}</div>`;
@@ -313,7 +522,7 @@
   // ---- Love / Relationships ----
   function catLove() {
     const ch = state.char;
-    let html = `<h2>❤️ Relationships</h2>`;
+    let html = `<h2>❤️ People</h2>`;
     const rels = ch.relationships.filter((r) => r.alive);
     html += `<div class="section-title">Your People</div>`;
     html += rels.length ? rels.map((r) => `<div class="list-item"><div class="li-main"><div class="li-title">${esc(r.name)} <span class="pill">${esc(E().labelRel(r))}</span></div><div class="li-sub">Age ${r.age} • Relationship ${r.rel}%</div></div><button class="btn ghost" data-rel="${r.id}">Interact</button></div>`).join('') : `<div class="lead">You're all alone in this world.</div>`;
@@ -366,18 +575,42 @@
     }));
   }
 
-  // ---- Activities (Mind & Body, Doctor, Casino) ----
-  function catActivities() {
+  // ---- Activities: everyday, health, chance, crime, military, power ----
+  function openActivities() {
     const ch = state.char;
-    let html = `<h2>🧘 Activities</h2>`;
     const acts = RTP.activitySystem.list(state);
-    html += acts.length ? acts.map((a, i) => `<div class="list-item"><div class="li-main"><div class="li-title">${esc(a.name)}</div><div class="li-sub">${esc(a.desc || '')}</div></div><button class="btn ghost" data-act="${i}">${a.cost ? ch.currency + fmt(a.cost) : 'Do'}</button></div>`).join('') : '';
-    html += `<div class="section-title">Vices & Chance</div>
-      <div class="btn-row"><button class="btn" data-c="casino">🎰 Casino</button><button class="btn" data-c="doctor">🏥 Doctor</button></div>`;
+    let html = `<h2>🎯 Activities</h2>`;
+    if (ch.criminal.inPrison) {
+      html += `<div class="lead">Prison. ${ch.criminal.served} of ${ch.criminal.sentence} years served.</div>`;
+      html += `<div class="section-title">Crime</div><button class="choice" data-go="escape"><span>Attempt Escape</span></button>`;
+    }
+    html += `<div class="section-title">Everyday</div>`;
+    html += acts.length
+      ? acts.map((a, i) => `<button class="choice" data-act="${i}"><span>${esc(a.name)}</span><span class="meta">${a.cost ? ch.currency + fmt(a.cost) : 'Free'}</span></button>`).join('')
+      : `<div class="lead">Nothing fits your age yet.</div>`;
+    if (!ch.criminal.inPrison) {
+      html += `<div class="section-title">Health</div><button class="choice" data-go="doctor"><span>Doctor</span><span class="meta">treat what is wrong</span></button>`;
+      html += `<div class="section-title">Chance</div><button class="choice" data-go="casino"><span>Casino</span><span class="meta">slots, cards, horses</span></button>`;
+      const crimes = RTP.crimeSystem.listCrimes(state);
+      html += `<div class="section-title">Crime</div><div class="fineprint">Notoriety ${ch.criminal.notoriety}/100 · ${ch.criminal.record.length} convictions</div>`;
+      html += crimes.length
+        ? crimes.map((c, i) => `<button class="choice" data-crime="${i}"><span>${esc(c.name)}</span><span class="meta">${esc((c.desc || '').slice(0, 42))}</span></button>`).join('')
+        : `<div class="lead">No jobs open right now.</div>`;
+      html += `<div class="section-title">Service</div><button class="choice" data-go="military"><span>Military</span><span class="meta">enlist and deploy</span></button>`;
+      html += `<div class="section-title">Ambition</div><button class="choice" data-go="power"><span>Power</span><span class="meta">fame and office</span></button>`;
+      openSheet(html);
+      app().querySelectorAll('[data-act]').forEach((b) => (b.onclick = () => { actionResult(RTP.activitySystem.doActivity(state, acts[+b.dataset.act])); openActivities(); }));
+      app().querySelectorAll('[data-crime]').forEach((b) => (b.onclick = () => { actionResult(RTP.crimeSystem.commit(state, crimes[+b.dataset.crime])); if (state.char.alive) openActivities(); }));
+      $('[data-go="doctor"]').onclick = doctorSheet;
+      $('[data-go="casino"]').onclick = casinoSheet;
+      $('[data-go="military"]').onclick = catMilitary;
+      $('[data-go="power"]').onclick = catPower;
+      return;
+    }
     openSheet(html);
-    app().querySelectorAll('[data-act]').forEach((b) => (b.onclick = () => { actionResult(RTP.activitySystem.doActivity(state, acts[+b.dataset.act])); catActivities(); }));
-    $('[data-c="casino"]').onclick = casinoSheet;
-    $('[data-c="doctor"]').onclick = doctorSheet;
+    app().querySelectorAll('[data-act]').forEach((b) => (b.onclick = () => { actionResult(RTP.activitySystem.doActivity(state, acts[+b.dataset.act])); openActivities(); }));
+    const escBtn = $('[data-go="escape"]');
+    if (escBtn) escBtn.onclick = () => { actionResult(RTP.crimeSystem.escape(state)); if (state.char.alive) openActivities(); };
   }
   function casinoSheet() {
     const ch = state.char;
@@ -411,7 +644,7 @@
   // ---- Assets ----
   function catAssets() {
     const ch = state.char;
-    let html = `<h2>🏠 Assets</h2>`;
+    let html = `<h2>🏠 Stuff</h2>`;
     html += ch.assets.length ? `<div class="section-title">Owned</div>` + ch.assets.map((a) => `<div class="list-item"><div class="li-main"><div class="li-title">${esc(a.name)}</div><div class="li-sub">${esc(a.kind)} • worth ${ch.currency}${fmt(a.value)}</div></div><button class="btn ghost" data-sell="${esc(a.id)}">Sell</button></div>`).join('') : `<div class="lead">You own nothing of value yet.</div>`;
     html += `<div class="section-title">Marketplace</div><div class="btn-row"><button class="btn" data-shop="car">🚗 Cars</button><button class="btn" data-shop="realestate">🏡 Real Estate</button><button class="btn" data-shop="possession">💎 Luxury</button></div>`;
     openSheet(html);
@@ -547,13 +780,55 @@
     }));
   }
 
+  function setChaos(mode, reopen) {
+    ensureSettings();
+    state.settings.chaos = mode === 'unhinged' ? 'unhinged' : 'normal';
+    E().save(state);
+    app().classList.toggle('unhinged', state.settings.chaos === 'unhinged');
+    if ($('#subline')) renderStats();
+    toast(state.settings.chaos === 'unhinged' ? 'Unhinged mode on. Wilder years ahead.' : 'Back to a normal life.');
+    if (reopen) reopen();
+  }
+
+  function noteMoment(text, type) {
+    if (!text || type === 'death') return;
+    if (/said YES|You're married/i.test(text)) banner('Married', 'love');
+    else if (/Promoted to/i.test(text)) banner('Promotion', 'work');
+    else if (/prison|Convicted|sentenced to/i.test(text)) banner('Arrested', 'crime');
+  }
+
+  function banner(title, kind) {
+    const old = $('.moment'); if (old) old.remove();
+    const el = document.createElement('div');
+    el.className = 'moment' + (kind ? ' ' + kind : '');
+    el.textContent = title;
+    app().appendChild(el);
+    setTimeout(() => { if (el.parentNode) el.remove(); }, 1400);
+  }
+
+  function awardRibbons(ctx) {
+    const fresh = RTP.Meta.scan(state, ctx);
+    fresh.forEach((r) => banner('Ribbon: ' + r.name, 'ribbon'));
+    if (fresh.length) E().save(state);
+    return fresh;
+  }
+
+  function ribbonSheet() {
+    const rows = RTP.Meta.list();
+    openSheet(`<h2>🏅 Ribbons</h2><div class="lead">Earned across every life on this browser. ${rows.filter((r) => r.owned).length} of ${rows.length}.</div>` +
+      rows.map((r) => `<div class="list-item ${r.owned ? '' : 'locked'}"><div class="li-main"><div class="li-title">${r.owned ? '🏅' : '🔒'} ${esc(r.name)}</div><div class="li-sub">${esc(r.hint)}</div></div></div>`).join(''));
+  }
+
   // ---------------------------------------------------------------------
   //  DEATH + LEGACY
   // ---------------------------------------------------------------------
   function showDeath() {
+    awardRibbons({ death: true });
     const ch = state.char;
     const canLegacy = E().canContinueLegacy(state);
     const heirs = E().children(ch).filter((c) => c.alive);
+    const grade = RTP.Meta.grade(state);
+    const unlocked = (ch.flags.ribbonUnlocks || []).map((id) => RTP.Meta.byId(id)).filter(Boolean);
     app().innerHTML = `
       <div class="screen death-screen">
         <div class="tombstone">🪦</div>
@@ -565,6 +840,8 @@
           <div class="row"><span>Generation</span><b>${state.dynasty.generation}</b></div>
           <div class="row"><span>Dynasty Wealth (all-time)</span><b>${ch.currency}${fmt(state.dynasty.netWorthEver)}</b></div>
           <div class="row"><span>Relationships</span><b>${ch.relationships.filter((r) => r.alive).length}</b></div>
+          ${grade ? `<div class="row"><span>${esc(grade.name)}</span><b class="${grade.cleared ? 'good' : 'bad'}">${grade.cleared ? 'Cleared' : 'Failed'}</b></div><div class="row"><span>${esc(grade.detail)}</span><b></b></div>` : ''}
+          <div class="row"><span>Ribbons this life</span><b>${unlocked.length ? esc(unlocked.map((r) => r.name).join(', ')) : 'None'}</b></div>
         </div>
         ${canLegacy ? `<button class="big-btn" id="legacyBtn">👑 Continue as Your Heir</button>` : `<div class="tagline">No living heirs — the dynasty ends here.</div>`}
         <button class="big-btn ghost" id="newBtn">Start a New Life</button>
@@ -589,7 +866,7 @@
     closeSheet();
     const ov = document.createElement('div');
     ov.className = 'overlay'; ov.id = 'overlay';
-    ov.innerHTML = `<div class="sheet"><div class="grip"></div>${html}</div>`;
+    ov.innerHTML = `<div class="sheet${opts.scenario ? ' scenario' : ''}"><div class="grip"></div>${html}</div>`;
     app().appendChild(ov);
     if (opts.dismissable !== false) ov.onclick = (e) => { if (e.target === ov) closeSheet(); };
   }
@@ -612,7 +889,16 @@
       E().on((type, payload) => {
         if (type === 'events') { eventQueue.push(...payload.events); }
       });
-      const saved = E().hasSave();
+      document.addEventListener('keydown', (e) => {
+        if (e.metaKey || e.ctrlKey || e.altKey) return;
+        const tag = e.target && e.target.tagName;
+        if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT') return;
+        if (!/^[1-4]$/.test(e.key)) return;
+        const btn = document.querySelectorAll('#choices .choice')[+e.key - 1];
+        if (!btn) return;
+        e.preventDefault();
+        btn.click();
+      });
       showTitle();
     },
     showTitle, renderGame

@@ -1,7 +1,7 @@
 {
-  "name": "Rise to Power",
-  "short_name": "Rise to Power",
-  "description": "A free, open-source life simulator. Live thousands of lives, build a dynasty, and rise to rule nations.",
+  "name": "LifeRoll",
+  "short_name": "LifeRoll",
+  "description": "A free life simulator. Age year by year, chase ribbons, and take on challenge lives.",
   "start_url": "./",
   "display": "standalone",
   "background_color": "#0e1015",

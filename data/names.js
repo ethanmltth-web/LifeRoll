@@ -36,6 +36,76 @@
       male: ['Miguel', 'Arthur', 'Heitor', 'Gabriel', 'Bernardo', 'Davi', 'Lucas', 'Rafael'],
       female: ['Alice', 'Sophia', 'Helena', 'Valentina', 'Laura', 'Isabella', 'Manuela', 'Júlia'],
       last: ['Silva', 'Santos', 'Oliveira', 'Souza', 'Lima', 'Pereira', 'Costa', 'Almeida']
+    },
+    China: {
+      male: ['Wei', 'Ming', 'Jun', 'Hao', 'Lei', 'Tao', 'Feng', 'Jie', 'Yong', 'Qiang'],
+      female: ['Yan', 'Fang', 'Xia', 'Jing', 'Na', 'Min', 'Ying', 'Hong', 'Mei', 'Li'],
+      last: ['Wang', 'Li', 'Zhang', 'Liu', 'Chen', 'Yang', 'Huang', 'Zhao', 'Wu', 'Zhou']
+    },
+    'Hong Kong': {
+      male: ['Wing', 'Ho', 'Ming', 'Ka-ho', 'Jason', 'Ryan', 'Chun', 'Lok'],
+      female: ['Wing', 'Yan', 'Hoi', 'Ka-yan', 'Chloe', 'Emily', 'Sze', 'Man'],
+      last: ['Chan', 'Wong', 'Cheung', 'Lam', 'Leung', 'Ng', 'Ho', 'Lau']
+    },
+    France: {
+      male: ['Louis', 'Gabriel', 'Raphaël', 'Jules', 'Adam', 'Lucas', 'Hugo', 'Arthur'],
+      female: ['Jade', 'Louise', 'Emma', 'Alice', 'Chloé', 'Léa', 'Manon', 'Camille'],
+      last: ['Martin', 'Bernard', 'Dubois', 'Thomas', 'Robert', 'Petit', 'Moreau', 'Laurent']
+    },
+    Germany: {
+      male: ['Leon', 'Paul', 'Finn', 'Noah', 'Ben', 'Elias', 'Luis', 'Jonas'],
+      female: ['Emilia', 'Mia', 'Sophia', 'Emma', 'Hannah', 'Lina', 'Ella', 'Marie'],
+      last: ['Müller', 'Schmidt', 'Schneider', 'Fischer', 'Weber', 'Meyer', 'Wagner', 'Becker']
+    },
+    Italy: {
+      male: ['Leonardo', 'Francesco', 'Alessandro', 'Lorenzo', 'Mattia', 'Andrea', 'Gabriele', 'Riccardo'],
+      female: ['Sofia', 'Giulia', 'Aurora', 'Alice', 'Ginevra', 'Emma', 'Giorgia', 'Beatrice'],
+      last: ['Rossi', 'Russo', 'Ferrari', 'Esposito', 'Bianchi', 'Romano', 'Colombo', 'Ricci']
+    },
+    Spain: {
+      male: ['Hugo', 'Martín', 'Lucas', 'Mateo', 'Leo', 'Daniel', 'Alejandro', 'Pablo'],
+      female: ['Lucía', 'Sofía', 'Martina', 'María', 'Julia', 'Paula', 'Valeria', 'Emma'],
+      last: ['García', 'Rodríguez', 'González', 'Fernández', 'López', 'Martínez', 'Sánchez', 'Pérez']
+    },
+    Ireland: {
+      male: ['Jack', 'James', 'Noah', 'Conor', 'Seán', 'Oisín', 'Cillian', 'Patrick'],
+      female: ['Grace', 'Fiadh', 'Emily', 'Sophie', 'Aoife', 'Molly', 'Emma', 'Niamh'],
+      last: ['Murphy', 'Kelly', 'O’Brien', 'Walsh', 'Byrne', 'Ryan', 'O’Connor', 'Doyle']
+    },
+    Netherlands: {
+      male: ['Noah', 'Liam', 'Lucas', 'Daan', 'Sem', 'Finn', 'Levi', 'Milan'],
+      female: ['Emma', 'Julia', 'Mila', 'Sophie', 'Tess', 'Sara', 'Anna', 'Eva'],
+      last: ['de Jong', 'Jansen', 'de Vries', 'van den Berg', 'Bakker', 'Visser', 'Smit', 'Meijer']
+    },
+    Poland: {
+      male: ['Antoni', 'Jan', 'Aleksander', 'Franciszek', 'Nikodem', 'Jakub', 'Leon', 'Michał'],
+      female: ['Zuzanna', 'Julia', 'Maja', 'Hanna', 'Laura', 'Oliwia', 'Alicja', 'Pola'],
+      last: ['Nowak', 'Kowalski', 'Wiśniewski', 'Wójcik', 'Kowalczyk', 'Kamiński', 'Lewandowski', 'Zieliński']
+    },
+    Sweden: {
+      male: ['William', 'Liam', 'Noah', 'Hugo', 'Lucas', 'Oliver', 'Elias', 'Oscar'],
+      female: ['Elsa', 'Alice', 'Maja', 'Astrid', 'Wilma', 'Freja', 'Olivia', 'Alma'],
+      last: ['Andersson', 'Johansson', 'Karlsson', 'Nilsson', 'Eriksson', 'Larsson', 'Olsson', 'Persson']
+    },
+    Portugal: {
+      male: ['Francisco', 'Afonso', 'João', 'Tomás', 'Duarte', 'Martim', 'Santiago', 'Rodrigo'],
+      female: ['Maria', 'Leonor', 'Matilde', 'Beatriz', 'Carolina', 'Alice', 'Mariana', 'Ana'],
+      last: ['Silva', 'Santos', 'Ferreira', 'Pereira', 'Oliveira', 'Costa', 'Rodrigues', 'Martins']
+    },
+    Greece: {
+      male: ['Georgios', 'Dimitrios', 'Konstantinos', 'Ioannis', 'Nikolaos', 'Alexandros', 'Christos', 'Panagiotis'],
+      female: ['Maria', 'Eleni', 'Aikaterini', 'Vasiliki', 'Sofia', 'Angeliki', 'Georgia', 'Dimitra'],
+      last: ['Papadopoulos', 'Vlachos', 'Angelopoulos', 'Nikolaidis', 'Georgiou', 'Pappas', 'Papadakis', 'Oikonomou']
+    },
+    Russia: {
+      male: ['Alexander', 'Dmitry', 'Maxim', 'Ivan', 'Artem', 'Mikhail', 'Daniel', 'Kirill'],
+      female: ['Sofia', 'Anastasia', 'Maria', 'Anna', 'Victoria', 'Alisa', 'Polina', 'Elena'],
+      last: ['Ivanov', 'Smirnov', 'Kuznetsov', 'Popov', 'Sokolov', 'Lebedev', 'Kozlov', 'Novikov']
+    },
+    Ukraine: {
+      male: ['Oleksandr', 'Dmytro', 'Maksym', 'Ivan', 'Artem', 'Mykhailo', 'Andrii', 'Bohdan'],
+      female: ['Anna', 'Sofiia', 'Maria', 'Viktoriia', 'Anastasiia', 'Veronika', 'Solomiia', 'Yana'],
+      last: ['Shevchenko', 'Melnyk', 'Kovalenko', 'Bondarenko', 'Boyko', 'Tkachenko', 'Kravchenko', 'Koval']
     }
   };
 })();
