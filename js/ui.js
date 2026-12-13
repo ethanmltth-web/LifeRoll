@@ -274,8 +274,8 @@
 
   function godSheet() {
     const ch = state.char;
-    const slider = (k, label) => `<div class="stat" style="margin-bottom:10px"><div class="lab"><span>${label}</span><b id="gv_${k}">${ch.stats[k]}</b></div><input class="god-range" type="range" min="${k === 'karma' ? -100 : 0}" max="100" value="${ch.stats[k]}" data-stat="${k}"></div>`;
-    const bar = (kind, key, label, value) => `<div class="stat" style="margin-bottom:10px"><div class="lab"><span>${esc(label)}</span><b>${Math.round(value || 0)}</b></div><input class="god-range" type="range" min="0" max="100" value="${Math.round(value || 0)}" data-${kind}="${key}"></div>`;
+    const slider = (k, label) => `<div class="god-stat"><div class="lab"><span>${label}</span><b id="gv_${k}">${ch.stats[k]}</b></div><input class="god-range" type="range" min="${k === 'karma' ? -100 : 0}" max="100" value="${ch.stats[k]}" data-stat="${k}"></div>`;
+    const bar = (kind, key, label, value) => `<div class="god-stat"><div class="lab"><span>${esc(label)}</span><b>${Math.round(value || 0)}</b></div><input class="god-range" type="range" min="0" max="100" value="${Math.round(value || 0)}" data-${kind}="${key}"></div>`;
     if (RTP.careerSystem.sync) RTP.careerSystem.sync(ch);
     let extra = '';
     if (ch.education && ch.education.inSchool) {
@@ -288,9 +288,11 @@
       const pack = RTP.careerSystem.jobSport && (RTP.careerSystem.jobSport[ch.job.id] || (ch.job.category === 'Sports' ? RTP.careerSystem.jobSport.athlete : null));
       if (pack && ch.job.sportStats) extra += `<div class="section-title">Sport job</div>` + pack.map((row) => bar('jsport', row[0], row[1], ch.job.sportStats[row[0]])).join('');
     }
-    if (ch.education && ch.education.team && ch.education.team.stats) {
+    if (ch.education && ch.education.team) {
+      if (RTP.eduSystem.ensureTeam) RTP.eduSystem.ensureTeam(ch);
       const pack = (RTP.eduSystem.statPack && RTP.eduSystem.statPack[ch.education.team.id]) || [];
-      extra += `<div class="section-title">${ch.education.team.emoji} ${esc(ch.education.team.name)}</div>` + pack.map((row) => bar('sport', row[0], row[1], ch.education.team.stats[row[0]])).join('');
+      const stats = ch.education.team.stats || {};
+      extra += `<div class="section-title">${ch.education.team.emoji} ${esc(ch.education.team.name)}</div>` + pack.map((row) => bar('sport', row[0], row[1], stats[row[0]])).join('');
     }
     openSheet(`
       <h2>⚡ God Mode</h2>
@@ -653,8 +655,8 @@
       html += sportMeters(pack, ed.team.stats, 'train');
       html += `<div class="tiles tiles-4"><button class="tile danger" id="leaveTeam"><b>🚪</b><span>Quit</span></button></div>`;
     } else {
-      html += `<div class="lead">Try out. Elementary has teams too.</div>`;
-      html += `<div class="tiles">${RTP.eduSystem.teams().map((t) => `<button class="tile" data-team="${t.id}"><b>${t.emoji}</b><span>${esc(t.name)}</span></button>`).join('')}</div>`;
+      html += `<div class="lead">They can cut you. Soccer wants athleticism. Band wants music. Debate wants smarts.</div>`;
+      html += `<div class="tiles">${RTP.eduSystem.teams().map((t) => `<button class="tile" data-team="${t.id}"><b>${t.emoji}</b><span>${esc(t.name)}<br>${esc(t.need || '')}</span></button>`).join('')}</div>`;
     }
     html += `<button class="btn ghost" id="backSchool3">Back</button>`;
     openSheet(html);

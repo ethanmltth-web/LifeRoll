@@ -76,7 +76,10 @@ button { font-family: inherit; cursor: pointer; border: none; color: inherit; }
 .icon-btn:hover { background: var(--panel); border-color: var(--gold-2); }
 .icon-btn:active { transform: scale(0.92); }
 
-.god-range { -webkit-appearance: none; appearance: none; width: 100%; height: 8px; border-radius: 999px; background: var(--panel-2); outline: none; }
+.god-stat { margin-bottom: 12px; }
+.god-stat .lab { display: flex; justify-content: space-between; font-size: 0.78rem; font-weight: 700; color: var(--muted); margin-bottom: 4px; }
+.god-stat .lab b { color: var(--text); }
+.god-range { -webkit-appearance: none; appearance: none; width: 100%; height: 8px; border-radius: 999px; background: var(--panel-2); outline: none; display: block; }
 .god-range::-webkit-slider-thumb { -webkit-appearance: none; appearance: none; width: 20px; height: 20px; border-radius: 50%; background: var(--grad-power); border: 2px solid #2a1d00; cursor: pointer; }
 .god-range::-moz-range-thumb { width: 20px; height: 20px; border-radius: 50%; background: var(--gold); border: none; cursor: pointer; }
 

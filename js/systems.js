@@ -67,13 +67,14 @@
       if (ch.age < 6 || ch.age > 22) return { ok: false, text: 'Wrong age for school teams.' };
       if (!ed.inSchool) return { ok: false, text: 'You are not in school.' };
       if (ed.team) return { ok: false, text: 'You are already on ' + ed.team.name + '.' };
-      const stat = ch.stats[team.stat] || 50;
-      const score = stat * 0.55 + rng().int(0, 45);
-      if (score < 36) return { ok: false, text: team.emoji + ' Cut from ' + team.name + '.' };
+      const stat = Math.round(ch.stats[team.stat] || 0);
+      const need = team.need || 'Athleticism';
+      const score = stat + rng().int(-16, 14);
+      if (score < 48) return { ok: false, text: team.emoji + ' Cut from ' + team.name + '. They wanted ' + need + ' (' + stat + ').' };
       ed.team = { id: team.id, name: team.name, emoji: team.emoji, stat: team.stat, skill: 40, years: 0, captain: false, stats: {}, trained: {} };
       fillSport(ed.team, SPORT_STATS[team.id], clamp(Math.round(stat * 0.45), 20, 70));
       ed.team.skill = sportAvg(ed.team.stats);
-      return { ok: true, text: team.emoji + ' You made ' + team.name + '.' };
+      return { ok: true, text: team.emoji + ' You made ' + team.name + '. ' + (team.need || 'Athleticism') + ' ' + Math.round(ch.stats[team.stat] || 0) + '.' };
     },
     train(state, key) {
       const ch = state.char, ed = ch.education;
@@ -1029,18 +1030,18 @@
   eduSystem.gradeName = gradeName;
 
   const TEAMS = [
-    { id: 'soccer', name: 'Soccer', emoji: '⚽', stat: 'health' },
-    { id: 'basketball', name: 'Basketball', emoji: '🏀', stat: 'health' },
-    { id: 'swim', name: 'Swim', emoji: '🏊', stat: 'health' },
-    { id: 'track', name: 'Track', emoji: '🏃', stat: 'health' },
-    { id: 'baseball', name: 'Baseball', emoji: '⚾', stat: 'health' },
-    { id: 'volleyball', name: 'Volleyball', emoji: '🏐', stat: 'looks' },
-    { id: 'tennis', name: 'Tennis', emoji: '🎾', stat: 'smarts' },
-    { id: 'hockey', name: 'Hockey', emoji: '🏒', stat: 'health' },
-    { id: 'band', name: 'Band', emoji: '🎺', stat: 'smarts' },
-    { id: 'debate', name: 'Debate', emoji: '🎤', stat: 'smarts' },
-    { id: 'cheer', name: 'Cheer', emoji: '📣', stat: 'looks' },
-    { id: 'esports', name: 'Esports', emoji: '🎮', stat: 'smarts' }
+    { id: 'soccer', name: 'Soccer', emoji: '⚽', stat: 'health', need: 'Athleticism' },
+    { id: 'basketball', name: 'Basketball', emoji: '🏀', stat: 'health', need: 'Athleticism' },
+    { id: 'swim', name: 'Swim', emoji: '🏊', stat: 'health', need: 'Endurance' },
+    { id: 'track', name: 'Track', emoji: '🏃', stat: 'health', need: 'Speed' },
+    { id: 'baseball', name: 'Baseball', emoji: '⚾', stat: 'health', need: 'Athleticism' },
+    { id: 'volleyball', name: 'Volleyball', emoji: '🏐', stat: 'health', need: 'Athleticism' },
+    { id: 'tennis', name: 'Tennis', emoji: '🎾', stat: 'health', need: 'Footwork' },
+    { id: 'hockey', name: 'Hockey', emoji: '🏒', stat: 'health', need: 'Athleticism' },
+    { id: 'band', name: 'Band', emoji: '🎺', stat: 'smarts', need: 'Music' },
+    { id: 'debate', name: 'Debate', emoji: '🎤', stat: 'smarts', need: 'Smarts' },
+    { id: 'cheer', name: 'Cheer', emoji: '📣', stat: 'looks', need: 'Looks' },
+    { id: 'esports', name: 'Esports', emoji: '🎮', stat: 'smarts', need: 'Reflexes' }
   ];
 
   function teamYear(state, yearLog) {
@@ -1187,6 +1188,7 @@
 
   // expose
   eduSystem.statPack = SPORT_STATS;
+  eduSystem.ensureTeam = ensureTeamStats;
   careerSystem.jobSport = JOB_SPORT;
   careerSystem.isSport = isSportJob;
   careerSystem.sync = ensureJobBars;

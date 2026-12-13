@@ -1223,11 +1223,16 @@
       if (patch.jobbar.performance != null) ch.job.performance = clamp(Math.round(patch.jobbar.performance), 0, 100);
       if (patch.jobbar.extra != null && ch.job.extra) ch.job.extra.value = clamp(Math.round(patch.jobbar.extra), 0, 100);
     }
-    if (patch.sport && ch.education && ch.education.team && ch.education.team.stats) {
-      Object.keys(patch.sport).forEach((k) => { if (k in ch.education.team.stats) ch.education.team.stats[k] = clamp(Math.round(patch.sport[k]), 0, 100); });
+    if (patch.sport && ch.education && ch.education.team) {
+      const t = ch.education.team;
+      t.stats = t.stats || {};
+      Object.keys(patch.sport).forEach((k) => { t.stats[k] = clamp(Math.round(patch.sport[k]), 0, 100); });
+      if (RTP.eduSystem && RTP.eduSystem.ensureTeam) RTP.eduSystem.ensureTeam(ch);
     }
-    if (patch.jsport && ch.job && ch.job.sportStats) {
-      Object.keys(patch.jsport).forEach((k) => { if (k in ch.job.sportStats) ch.job.sportStats[k] = clamp(Math.round(patch.jsport[k]), 0, 100); });
+    if (patch.jsport && ch.job) {
+      ch.job.sportStats = ch.job.sportStats || {};
+      Object.keys(patch.jsport).forEach((k) => { ch.job.sportStats[k] = clamp(Math.round(patch.jsport[k]), 0, 100); });
+      if (RTP.careerSystem && RTP.careerSystem.sync) RTP.careerSystem.sync(ch);
     }
     emit('state', state); save(state);
   }
