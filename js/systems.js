@@ -28,25 +28,62 @@
       const stage = SCHOOL_STAGES.find((s) => ch.age >= s.start && ch.age <= s.end);
       if (stage && !ed.dropout) {
         if (ed.stage !== stage.id) { ed.stage = stage.id; ed.inSchool = true; ed.schoolType = stage.name; }
+        teamYear(state, yearLog);
         if (ch.age === stage.end) {
           // graduation
-          yearLog.push({ text: `Graduated ${stage.name}.`, type: 'school' });
+          yearLog.push({ text: `🎓 Graduated ${stage.name}.`, type: 'school' });
           if (stage.id === 'high') {
             ed.degrees.push('High School Diploma');
             ed.inSchool = false; ed.stage = 'graduated_hs';
           }
         }
+      } else if (ed.team && ed.stage !== 'university') {
+        teamYear(state, yearLog);
       }
       // university auto-progress
       if (ed.stage === 'university') {
+        teamYear(state, yearLog);
         ed._uniYears = (ed._uniYears || 0) + 1;
         if (ed._uniYears >= (ed._uniLength || 4)) {
           ed.degrees.push(ed._uniDegree || "Bachelor's Degree");
           E().applyEffect(state, { smarts: +6, happiness: +4 });
-          yearLog.push({ text: `Graduated university with a ${ed._uniDegree || "Bachelor's Degree"}.`, type: 'school' });
+          yearLog.push({ text: `🎓 Graduated university with a ${ed._uniDegree || "Bachelor's Degree"}.`, type: 'school' });
           ed.inSchool = false; ed.stage = 'graduated_uni'; ed._uniYears = 0;
         }
       }
+    },
+    teams() { return TEAMS; },
+    tryOut(state, id) {
+      const ch = state.char, ed = ch.education;
+      const team = TEAMS.find((t) => t.id === id);
+      if (!team) return { ok: false, text: 'That team is gone.' };
+      if (ch.age < 11 || ch.age > 22) return { ok: false, text: 'Wrong age for school teams.' };
+      if (!ed.inSchool) return { ok: false, text: 'You are not in school.' };
+      if (ed.team) return { ok: false, text: 'You are already on ' + ed.team.name + '.' };
+      const stat = ch.stats[team.stat] || 50;
+      const score = stat * 0.55 + rng().int(0, 45);
+      if (score < 48) return { ok: false, text: team.emoji + ' Cut from ' + team.name + '.' };
+      ed.team = { id: team.id, name: team.name, emoji: team.emoji, stat: team.stat, skill: clamp(Math.round(stat * 0.55), 25, 85), years: 0, captain: false };
+      return { ok: true, text: team.emoji + ' You made ' + team.name + '.' };
+    },
+    practice(state) {
+      const ch = state.char, ed = ch.education;
+      if (!ed.team) return { ok: false, text: 'You are not on a team.' };
+      if (ed.team.practiced === ch.age) return { ok: false, text: 'You already practiced this year.' };
+      ed.team.practiced = ch.age;
+      ed.team.skill = clamp(ed.team.skill + rng().int(3, 8), 1, 100);
+      const bump = {};
+      bump[ed.team.stat] = rng().int(1, 3);
+      bump.happiness = -1;
+      E().applyEffect(state, bump);
+      return { ok: true, text: ed.team.emoji + ' Practice done. Skill ' + ed.team.skill + '.' };
+    },
+    leaveTeam(state) {
+      const ed = state.char.education;
+      if (!ed.team) return { ok: false, text: 'You are not on a team.' };
+      const name = ed.team.emoji + ' ' + ed.team.name;
+      ed.team = null;
+      return { ok: true, text: 'You quit ' + name + '.' };
     },
     enrollUniversity(state, major) {
       const ch = state.char, ed = ch.education;
@@ -85,11 +122,13 @@
         if (ch.age < (j.minAge || 18)) return false;
         if (j.reqDegree && !ch.education.degrees.some((d) => d.includes(j.reqDegree))) return false;
         if (j.reqSmarts && ch.stats.smarts < j.reqSmarts) return false;
+        if (j.reqLooks && ch.stats.looks < j.reqLooks) return false;
+        if (j.reqHealth && ch.stats.health < j.reqHealth) return false;
+        if (j.reqFlag && !(ch.flags && ch.flags[j.reqFlag])) return false;
         return true;
       });
-      // present a rotating sample so it feels like a job board
-      return rng().sample(jobs, Math.min(8, jobs.length)).map((j) => ({
-        id: j.id, title: j.title, company: companyName(j), category: j.category,
+      return rng().sample(jobs, Math.min(10, jobs.length)).map((j) => ({
+        id: j.id, title: j.title, emoji: j.emoji || '💼', company: companyName(j), category: j.category,
         salary: jobSalary(j), reqDegree: j.reqDegree, _base: j
       }));
     },
@@ -101,7 +140,7 @@
       const need = (base.reqSmarts || 30);
       const score = ch.stats.smarts * 0.6 + ch.stats.looks * 0.2 + rng().int(0, 40);
       if (score < need) return { ok: false, text: `You interviewed for ${base.title} but didn't get an offer.` };
-      ch.job = { id: base.id, title: base.title, company: jobOffer.company || companyName(base), category: base.category, salary: jobOffer.salary || jobSalary(base), level: 1, performance: 50, years: 0 };
+      ch.job = { id: base.id, title: base.title, emoji: base.emoji || '💼', company: jobOffer.company || companyName(base), category: base.category, salary: jobOffer.salary || jobSalary(base), level: 1, performance: 50, years: 0 };
       ch.salary = ch.job.salary;
       return { ok: true, text: `Hired as ${base.title} at ${ch.job.company} for ${ch.currency}${fmt(ch.job.salary)}/yr!` };
     },
@@ -492,6 +531,158 @@
   };
   function recomputeEmpire(ch) { ch.power.business.empireValue = ch.power.business.companies.reduce((s, b) => s + b.value, 0); }
 
+  const TEAMS = [
+    { id: 'soccer', name: 'Soccer', emoji: '⚽', stat: 'health' },
+    { id: 'basketball', name: 'Basketball', emoji: '🏀', stat: 'health' },
+    { id: 'swim', name: 'Swim', emoji: '🏊', stat: 'health' },
+    { id: 'track', name: 'Track', emoji: '🏃', stat: 'health' },
+    { id: 'baseball', name: 'Baseball', emoji: '⚾', stat: 'health' },
+    { id: 'volleyball', name: 'Volleyball', emoji: '🏐', stat: 'looks' },
+    { id: 'tennis', name: 'Tennis', emoji: '🎾', stat: 'smarts' },
+    { id: 'hockey', name: 'Hockey', emoji: '🏒', stat: 'health' },
+    { id: 'band', name: 'Band', emoji: '🎺', stat: 'smarts' },
+    { id: 'debate', name: 'Debate', emoji: '🎤', stat: 'smarts' },
+    { id: 'cheer', name: 'Cheer', emoji: '📣', stat: 'looks' },
+    { id: 'esports', name: 'Esports', emoji: '🎮', stat: 'smarts' }
+  ];
+
+  function teamYear(state, yearLog) {
+    const ch = state.char, ed = ch.education;
+    if (!ed || !ed.team) return;
+    const t = ed.team;
+    const inRange = ed.inSchool && ch.age >= 11 && ch.age <= 22 && !ch.criminal.inPrison;
+    if (!inRange) {
+      yearLog.push({ text: t.emoji + ' You left ' + t.name + '.', type: 'school' });
+      ed.team = null;
+      return;
+    }
+    t.years = (t.years || 0) + 1;
+    t.skill = clamp((t.skill || 40) + rng().int(-3, 7), 1, 100);
+    if (rng().chance(0.07)) {
+      E().applyEffect(state, { health: -8, happiness: -4 });
+      yearLog.push({ text: t.emoji + ' Injury in ' + t.name + '. You sat out.', type: 'health' });
+      return;
+    }
+    const roll = t.skill + rng().int(0, 36);
+    if (roll > 92) {
+      t.captain = true;
+      const bump = { happiness: 6 };
+      bump[t.stat] = 2;
+      E().applyEffect(state, bump);
+      yearLog.push({ text: t.emoji + ' MVP. You are captain of ' + t.name + '.', type: 'school' });
+    } else if (roll > 58) {
+      E().applyEffect(state, { happiness: 3 });
+      yearLog.push({ text: t.emoji + ' ' + t.name + ' won.', type: 'school' });
+    } else {
+      E().applyEffect(state, { happiness: -2 });
+      yearLog.push({ text: t.emoji + ' ' + t.name + ' lost.', type: 'school' });
+    }
+    if (ch.age >= 17 && ch.age <= 18 && t.skill >= 72 && rng().chance(0.4) && !ch.flags.scholarship) {
+      ch.flags.scholarship = true;
+      const grant = rng().int(4000, 20000);
+      E().addMoney(state, grant);
+      yearLog.push({ text: '🎓 A scholarship offer: ' + ch.currency + fmt(grant) + '.', type: 'school' });
+    }
+  }
+
+  const PETS = [
+    { id: 'dog', emoji: '🐶', name: 'Dog', cost: 350, upkeep: 180, minAge: 6, maxAge: 14 },
+    { id: 'cat', emoji: '🐱', name: 'Cat', cost: 220, upkeep: 110, minAge: 6, maxAge: 16 },
+    { id: 'bird', emoji: '🐦', name: 'Bird', cost: 70, upkeep: 30, minAge: 6, maxAge: 12 },
+    { id: 'fish', emoji: '🐟', name: 'Fish', cost: 25, upkeep: 12, minAge: 5, maxAge: 6 },
+    { id: 'rabbit', emoji: '🐰', name: 'Rabbit', cost: 90, upkeep: 40, minAge: 6, maxAge: 9 },
+    { id: 'horse', emoji: '🐴', name: 'Horse', cost: 3500, upkeep: 900, minAge: 16, maxAge: 28 }
+  ];
+  const PET_NAMES = ['Milo', 'Luna', 'Coco', 'Bear', 'Nori', 'Pip', 'Mochi', 'Bean', 'Kiki', 'Otis'];
+
+  const petSystem = {
+    kinds() { return PETS; },
+    adopt(state, kindId) {
+      const ch = state.char;
+      ch.pets = ch.pets || [];
+      if (ch.pets.length >= 3) return { ok: false, text: 'Three pets is the limit.' };
+      const k = PETS.find((p) => p.id === kindId);
+      if (!k) return { ok: false, text: 'No such pet.' };
+      if (ch.age < k.minAge) return { ok: false, text: 'Too young for a ' + k.name.toLowerCase() + '.' };
+      if (ch.money < k.cost) return { ok: false, text: 'You need ' + ch.currency + fmt(k.cost) + '.' };
+      E().addMoney(state, -k.cost);
+      const pet = { id: 'pet' + (++petSystem._n), kind: k.id, emoji: k.emoji, label: k.name, name: rng().pick(PET_NAMES), age: rng().int(0, 2), bond: 45, upkeep: k.upkeep, maxAge: k.maxAge };
+      ch.pets.push(pet);
+      E().applyEffect(state, { happiness: 6 });
+      return { ok: true, text: k.emoji + ' ' + pet.name + ' is yours.' };
+    },
+    play(state, id) {
+      const ch = state.char;
+      const pet = (ch.pets || []).find((p) => p.id === id);
+      if (!pet) return { ok: false, text: 'That pet is gone.' };
+      if (pet.played === ch.age) return { ok: false, text: 'You already played with ' + pet.name + ' this year.' };
+      pet.played = ch.age;
+      pet.bond = clamp(pet.bond + rng().int(4, 10), 0, 100);
+      E().applyEffect(state, { happiness: 3 });
+      return { ok: true, text: pet.emoji + ' ' + pet.name + ' is happy. Bond ' + pet.bond + '.' };
+    },
+    rehome(state, id) {
+      const ch = state.char;
+      const pet = (ch.pets || []).find((p) => p.id === id);
+      if (!pet) return { ok: false, text: 'That pet is gone.' };
+      ch.pets = ch.pets.filter((p) => p.id !== id);
+      E().applyEffect(state, { happiness: -6 });
+      return { ok: true, text: 'You rehomed ' + pet.name + '.' };
+    },
+    yearly(state, yearLog) {
+      const ch = state.char;
+      if (!ch.pets || !ch.pets.length || ch.criminal.inPrison) return;
+      const keep = [];
+      ch.pets.forEach((pet) => {
+        pet.age += 1;
+        const bill = Math.min(Math.max(0, ch.money), pet.upkeep || 0);
+        E().addMoney(state, -bill);
+        pet.bond = clamp((pet.bond || 40) + rng().int(-4, 6), 0, 100);
+        const old = pet.age > (pet.maxAge || 12) - 2;
+        if (old && rng().chance(0.35 + (pet.age - pet.maxAge) * 0.08)) {
+          yearLog.push({ text: pet.emoji + ' ' + pet.name + ' passed away at ' + pet.age + '.', type: 'death' });
+          E().applyEffect(state, { happiness: -12 });
+        } else {
+          keep.push(pet);
+          if (rng().chance(0.15)) yearLog.push({ text: pet.emoji + ' ' + pet.name + ' had a good year.', type: 'event' });
+        }
+      });
+      ch.pets = keep;
+    },
+    _n: 1
+  };
+
+  const lifeSystem = {
+    license(state) {
+      const ch = state.char;
+      if (ch.age < 16) return { ok: false, text: 'You can test at 16.' };
+      if (ch.flags.license) return { ok: false, text: 'You already have a license.' };
+      const fee = 60;
+      if (ch.money < fee) return { ok: false, text: 'The test costs ' + ch.currency + fmt(fee) + '.' };
+      E().addMoney(state, -fee);
+      const pass = ch.stats.smarts * 0.6 + rng().int(0, 40) >= 55;
+      if (!pass) return { ok: false, text: '🚗 You failed. Try again next year.' };
+      ch.flags.license = true;
+      E().applyEffect(state, { happiness: 4 });
+      return { ok: true, text: '🚗 License. You can drive.' };
+    },
+    vacation(state) {
+      const ch = state.char;
+      if (ch.age < 8) return { ok: false, text: 'Too young to plan a trip.' };
+      const cost = ch.age < 18 ? rng().int(80, 250) : rng().int(400, 2200);
+      if (ch.money < cost) return { ok: false, text: 'A trip costs about ' + ch.currency + fmt(cost) + '.' };
+      E().addMoney(state, -cost);
+      const spots = ['the coast', 'a city you cannot pronounce', 'the mountains', 'a tiny island', 'your own couch, but fancier'];
+      const where = rng().pick(spots);
+      if (rng().chance(0.12)) {
+        E().applyEffect(state, { happiness: -3, health: -2 });
+        return { ok: true, text: '✈️ ' + where + '. You got sick and came home early.' };
+      }
+      E().applyEffect(state, { happiness: rng().int(5, 10), health: 1 });
+      return { ok: true, text: '✈️ Trip to ' + where + '. Worth the ' + ch.currency + fmt(cost) + '.' };
+    }
+  };
+
   // expose
   RTP.eduSystem = eduSystem;
   RTP.careerSystem = careerSystem;
@@ -501,4 +692,6 @@
   RTP.casinoSystem = casinoSystem;
   RTP.activitySystem = activitySystem;
   RTP.powerSystem = powerSystem;
+  RTP.petSystem = petSystem;
+  RTP.lifeSystem = lifeSystem;
 })();

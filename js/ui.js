@@ -235,7 +235,7 @@
       <div class="stats" id="stats"></div>
       <div class="log" id="log"></div>
       <div class="actions">
-        <button class="age-btn" id="ageBtn">Age</button>
+        <button class="age-btn" id="ageBtn">＋ Age</button>
         <div class="nav">
           ${NAV.map((c) => `<button class="cat" data-cat="${c.id}"><span class="ico">${c.ico}</span>${c.name}</button>`).join('')}
         </div>
@@ -252,8 +252,7 @@
   // ---------------------------------------------------------------------
   function openMenu() {
     openSheet(`
-      <h2>☰ Menu</h2>
-      <div class="lead">This life auto-saves into its slot after every action.</div>
+      <h2>☰</h2>
       <div class="section-title">Tools</div>
       <button class="choice" data-m="god"><span>⚡ God Mode</span><span class="meta">edit your life</span></button>
       <button class="choice" data-m="time"><span>⏪ Go Back in Time</span><span class="meta">${E().canTimeTravel() ? E().timeline().length + ' points' : 'no history yet'}</span></button>
@@ -335,31 +334,32 @@
 
   function renderStats() {
     const ch = state.char;
-    const sub = [`Age ${ch.age}`, ch.job ? ch.job.title : (ch.education.inSchool ? ch.education.schoolType : 'Unemployed'), ch.city || ch.country];
-    if (state.settings && state.settings.chaos === 'unhinged') sub.push('Unhinged');
-    const challenge = RTP.Meta.CHALLENGES.find((c) => c.id === (state.settings && state.settings.challenge));
-    if (challenge) sub.push(challenge.name);
-    $('#subline').textContent = sub.filter(Boolean).join(' • ');
+    const team = ch.education && ch.education.team;
+    const role = ch.job ? ((ch.job.emoji || '💼') + ' ' + ch.job.title) : (team ? team.emoji + ' ' + team.name : (ch.education.inSchool ? '🎓 ' + ch.education.schoolType : 'Free'));
+    const bits = [ch.age + ' · ' + role, ch.city || ''];
+    if (ch.flags && ch.flags.license) bits.push('🚗');
+    if (state.settings && state.settings.chaos === 'unhinged') bits.push('🌪️');
+    $('#subline').textContent = bits.join(' ');
     animateCash(ch.money, ch.currency);
     const defs = [
-      { k: 'happiness', label: 'Happiness' }, { k: 'health', label: 'Health' },
-      { k: 'smarts', label: 'Smarts' }, { k: 'looks', label: 'Looks' }
+      { k: 'happiness', emoji: '😊' }, { k: 'health', emoji: '❤️' },
+      { k: 'smarts', emoji: '🧠' }, { k: 'looks', emoji: '✨' }
     ];
     const box = $('#stats');
     if (!box.querySelector('[data-stat="happiness"]')) {
-      box.innerHTML = defs.map((d) => `<div class="stat" data-stat="${d.k}"><div class="lab"><span>${d.label}</span><b>0%</b></div><div class="bar ${d.k}"><i></i></div></div>`).join('')
+      box.innerHTML = defs.map((d) => `<div class="stat" data-stat="${d.k}"><div class="lab"><span>${d.emoji}</span><b>0</b></div><div class="bar ${d.k}"><i></i></div></div>`).join('')
         + `<div class="karma-line" id="karmaLine"></div>`;
     }
     defs.forEach((d) => {
       const v = ch.stats[d.k];
       const row = box.querySelector(`[data-stat="${d.k}"]`);
       row.classList.toggle('low', v < 25);
-      row.querySelector('b').textContent = v + '%';
+      row.querySelector('b').textContent = v;
       const fill = row.querySelector('i');
       requestAnimationFrame(() => { fill.style.width = v + '%'; });
     });
     const km = ch.stats.karma;
-    $('#karmaLine').textContent = `Karma ${km > 0 ? '+' : ''}${km}`;
+    $('#karmaLine').textContent = (km >= 0 ? '😇 ' : '😈 ') + (km > 0 ? '+' : '') + km;
   }
 
   function animateCash(target, currency) {
@@ -384,10 +384,20 @@
     requestAnimationFrame(step);
   }
 
+  function relEmoji(r) {
+    const m = { mother: '👩', father: '👨', sibling: '🧒', partner: '💕', spouse: '💍', fiance: '💍', child: '👶', friend: '👋', coworker: '💼' };
+    return m[r.type] || '🙂';
+  }
+
   function renderLog(scroll) {
     const logEl = $('#log');
     if (!logEl) return;
-    logEl.innerHTML = state.char.log.map((l) => `<div class="entry ${l.type || 'event'}"><span class="age">AGE ${l.age}</span><div>${esc(l.text)}</div></div>`).join('');
+    logEl.innerHTML = state.char.log.map((l) => {
+      const m = /^\((\d+)%\)\s*/.exec(l.text || '');
+      const body = m ? l.text.slice(m[0].length) : l.text;
+      const pct = l.pct ? l.pct + '%' : (m ? m[1] + '%' : '');
+      return `<div class="entry ${l.type || 'event'}"><span class="age">${l.age}</span><div class="line">${esc(body)}</div>${pct ? `<span class="pct">${pct}</span>` : ''}</div>`;
+    }).join('');
     if (scroll) logEl.scrollTop = logEl.scrollHeight;
   }
 
@@ -412,7 +422,7 @@
       <h2>${eventIcon(ev)} ${esc(ev.title || 'Life Event')}</h2>
       <div class="lead">${esc(E().resolveText(state, ev.text))}</div>
       <div id="choices"></div>
-      <div class="fineprint">${ev._pct ? ev._pct + '% chance this year · ' : ''}Keys 1–4</div>
+      <div class="fineprint">${ev._pct ? ev._pct + '%' : '1–4'}</div>
     `, { dismissable: false, scenario: true });
     const cbox = $('#choices');
     ev.choices.forEach((ch, i) => {
@@ -460,17 +470,15 @@
     const ch = state.char;
     let html = `<h2>💼 Job</h2>${schoolControlsHtml()}`;
     if (ch.job) {
-      html += `<div class="list-item"><div class="li-main"><div class="li-title">${esc(ch.job.title)}</div><div class="li-sub">${esc(ch.job.company)} • Performance ${ch.job.performance}%</div></div><div class="li-val">${ch.currency}${fmt(ch.job.salary)}/yr</div></div>
-        <div class="btn-row">
-          <button class="btn" data-a="harder">Work Harder</button>
-          <button class="btn" data-a="raise">Ask for Raise</button>
-          <button class="btn" data-a="promote">Seek Promotion</button>
-          <button class="btn danger" data-a="quit">Quit</button>
+      html += `<div class="list-item"><div class="li-main"><div class="li-title">${ch.job.emoji || '💼'} ${esc(ch.job.title)}</div><div class="li-sub">${ch.job.performance}%</div></div><div class="li-val">${ch.currency}${fmt(ch.job.salary)}</div></div>
+        <div class="tiles tiles-4">
+          <button class="tile" data-a="harder"><b>💪</b><span>Grind</span></button>
+          <button class="tile" data-a="raise"><b>💵</b><span>Raise</span></button>
+          <button class="tile" data-a="promote"><b>📈</b><span>Promote</span></button>
+          <button class="tile danger" data-a="quit"><b>🚪</b><span>Quit</span></button>
         </div>`;
-    } else {
-      html += `<div class="lead">You're unemployed. Find work below.</div>`;
     }
-    html += `<div class="section-title">Job Board</div><div id="jobs"></div>`;
+    html += `<div class="section-title">Jobs</div><div id="jobs"></div>`;
     openSheet(html);
     bindSchool(() => catCareer());
     if (ch.job) app().querySelectorAll('[data-a]').forEach((b) => (b.onclick = () => {
@@ -479,26 +487,48 @@
       actionResult(r); catCareer();
     }));
     const jobs = RTP.careerSystem.listOpenJobs(state);
-    $('#jobs').innerHTML = jobs.length ? jobs.map((j, i) => `<div class="list-item"><div class="li-main"><div class="li-title">${esc(j.title)}</div><div class="li-sub">${esc(j.company)}${j.reqDegree ? ' • needs ' + esc(j.reqDegree) : ''}</div></div><button class="btn" data-job="${i}">${ch.currency}${fmt(j.salary)}</button></div>`).join('') : `<div class="lead">No jobs available for you yet — get educated or grow up.</div>`;
+    $('#jobs').innerHTML = jobs.length ? jobs.map((j, i) => `<button class="choice" data-job="${i}"><span>${j.emoji || '💼'} ${esc(j.title)}</span><span class="meta">${ch.currency}${fmt(j.salary)}</span></button>`).join('') : `<div class="lead">Nothing open yet.</div>`;
     app().querySelectorAll('[data-job]').forEach((b) => (b.onclick = () => { const r = RTP.careerSystem.apply(state, jobs[+b.dataset.job]); actionResult(r); if (r.ok) catCareer(); }));
   }
 
   function schoolControlsHtml() {
     const ch = state.char, ed = ch.education;
-    let html = `<div class="section-title">School</div><div class="lead">${ed.inSchool ? 'Currently: ' + esc(ed.schoolType) : 'Not enrolled.'}${ed.degrees.length ? ' Degrees: ' + ed.degrees.map(esc).join(', ') : ''}</div><div class="btn-row">`;
-    if (ed.inSchool) html += `<button class="btn" data-s="study">Study Harder</button><button class="btn danger" data-s="drop">Drop Out</button>`;
-    if (ch.age >= 18 && ed.degrees.includes('High School Diploma') && !(ed.inSchool && ed.stage === 'university')) html += `<button class="btn" data-s="uni">Enroll in University</button>`;
-    html += `</div>`;
-    if (!ed.inSchool && ch.age < 6) html += `<div class="lead">You're too young for school.</div>`;
+    let html = `<div class="section-title">School</div>`;
+    if (ed.inSchool) {
+      html += `<div class="list-item"><div class="li-main"><div class="li-title">🎓 ${esc(ed.schoolType)}</div></div></div>`;
+      html += `<div class="tiles tiles-4">`;
+      html += `<button class="tile" data-s="study"><b>📚</b><span>Study</span></button>`;
+      html += `<button class="tile danger" data-s="drop"><b>🏃</b><span>Drop out</span></button>`;
+      html += `</div>`;
+    } else if (ch.age < 6) {
+      html += `<div class="lead">Too young.</div>`;
+    } else if (ed.degrees.length) {
+      html += `<div class="lead">${ed.degrees.map((d) => '🎓 ' + esc(d)).join(' · ')}</div>`;
+    }
+    if (ch.age >= 18 && ed.degrees.includes('High School Diploma') && !(ed.inSchool && ed.stage === 'university')) {
+      html += `<button class="choice" data-s="uni"><span>🎓 University</span></button>`;
+    }
+    if (ed.inSchool && ch.age >= 11 && ch.age <= 22) {
+      html += `<div class="section-title">Teams</div>`;
+      if (ed.team) {
+        html += `<div class="list-item"><div class="li-main"><div class="li-title">${ed.team.emoji} ${esc(ed.team.name)}${ed.team.captain ? ' · Captain' : ''}</div><div class="li-sub">Skill ${ed.team.skill}</div></div></div>`;
+        html += `<div class="tiles tiles-4"><button class="tile" data-s="practice"><b>🏋️</b><span>Practice</span></button><button class="tile danger" data-s="leave"><b>🚪</b><span>Quit</span></button></div>`;
+      } else {
+        html += `<div class="tiles">${RTP.eduSystem.teams().map((t) => `<button class="tile" data-team="${t.id}"><b>${t.emoji}</b><span>${esc(t.name)}</span></button>`).join('')}</div>`;
+      }
+    }
     return html;
   }
   function bindSchool(refresh) {
     const map = {
       study: () => RTP.eduSystem.study(state),
       drop: () => RTP.eduSystem.dropOut(state),
+      practice: () => RTP.eduSystem.practice(state),
+      leave: () => RTP.eduSystem.leaveTeam(state),
       uni: () => RTP.eduSystem.enrollUniversity(state, RTP.rng.pick((RTP.data.majors) || [{ field: 'Business', degree: "Bachelor's in Business" }, { field: 'Medicine', degree: 'Pre-Med Degree' }, { field: 'Law', degree: 'Pre-Law Degree' }, { field: 'Engineering', degree: "Bachelor's in Engineering" }, { field: 'Arts', degree: "Bachelor's in Arts" }]))
     };
     app().querySelectorAll('[data-s]').forEach((b) => (b.onclick = () => { const r = map[b.dataset.s](); actionResult(r); refresh(); }));
+    app().querySelectorAll('[data-team]').forEach((b) => (b.onclick = () => { actionResult(RTP.eduSystem.tryOut(state, b.dataset.team)); refresh(); }));
   }
 
   // ---- School (kept for direct calls) ----
@@ -525,13 +555,13 @@
     let html = `<h2>❤️ People</h2>`;
     const rels = ch.relationships.filter((r) => r.alive);
     html += `<div class="section-title">Your People</div>`;
-    html += rels.length ? rels.map((r) => `<div class="list-item"><div class="li-main"><div class="li-title">${esc(r.name)} <span class="pill">${esc(E().labelRel(r))}</span></div><div class="li-sub">Age ${r.age} • Relationship ${r.rel}%</div></div><button class="btn ghost" data-rel="${r.id}">Interact</button></div>`).join('') : `<div class="lead">You're all alone in this world.</div>`;
-    html += `<div class="btn-row" style="margin-top:12px">`;
-    if (ch.age >= 5) html += `<button class="btn ghost" data-a="meet">Meet Someone</button>`;
-    if (ch.age >= 14 && !E().partner(ch)) html += `<button class="btn" data-a="date">Find Love</button>`;
+    html += rels.length ? rels.map((r) => `<button class="choice" data-rel="${r.id}"><span>${relEmoji(r)} ${esc(r.name)}</span><span class="meta">${r.rel}</span></button>`).join('') : `<div class="lead">Nobody yet.</div>`;
+    html += `<div class="tiles tiles-4" style="margin-top:8px">`;
+    if (ch.age >= 5) html += `<button class="tile" data-a="meet"><b>👋</b><span>Meet</span></button>`;
+    if (ch.age >= 14 && !E().partner(ch)) html += `<button class="tile" data-a="date"><b>💘</b><span>Date</span></button>`;
     if (E().partner(ch)) {
-      html += `<button class="btn" data-a="propose">Propose 💍</button><button class="btn" data-a="child">Have a Child 👶</button>`;
-      html += `<button class="btn danger" data-a="cheat">Cheat</button><button class="btn danger" data-a="breakup">Break Up</button>`;
+      html += `<button class="tile" data-a="propose"><b>💍</b><span>Propose</span></button><button class="tile" data-a="child"><b>👶</b><span>Baby</span></button>`;
+      html += `<button class="tile danger" data-a="cheat"><b>😈</b><span>Cheat</span></button><button class="tile danger" data-a="breakup"><b>💔</b><span>Split</span></button>`;
     }
     html += `</div>`;
     openSheet(html);
@@ -576,28 +606,38 @@
   }
 
   // ---- Activities: everyday, health, chance, crime, military, power ----
+  const ACT_ICO = { gym: '🏋️', meditate: '🧘', library: '📚', party: '🎉', spa: '💆', surgery: '💉', martialarts: '🥋', volunteer: '🤝', doctor_visit: '🏥' };
+  const ACT_SHORT = { gym: 'Gym', meditate: 'Zen', library: 'Read', party: 'Party', spa: 'Spa', surgery: 'Surgery', martialarts: 'Fight', volunteer: 'Help', doctor_visit: 'Checkup' };
+  const CRIME_ICO = { pickpocket: '👛', shoplift: '🛍️', burglary: '🪟', gta: '🚗', fraud: '💳', bankrobbery: '🏦', extortion: '💰' };
+  const CRIME_SHORT = { pickpocket: 'Pick', shoplift: 'Lift', burglary: 'Burgle', gta: 'GTA', fraud: 'Fraud', bankrobbery: 'Bank', extortion: 'Threat' };
+
   function openActivities() {
     const ch = state.char;
-    const acts = RTP.activitySystem.list(state);
-    let html = `<h2>🎯 Activities</h2>`;
+    const acts = RTP.activitySystem.list(state).filter((a) => a.id !== 'doctor_visit');
+    let html = `<h2>🎯</h2>`;
     if (ch.criminal.inPrison) {
-      html += `<div class="lead">Prison. ${ch.criminal.served} of ${ch.criminal.sentence} years served.</div>`;
-      html += `<div class="section-title">Crime</div><button class="choice" data-go="escape"><span>Attempt Escape</span></button>`;
+      html += `<div class="lead">🔒 ${ch.criminal.served}/${ch.criminal.sentence}</div>`;
+      html += `<button class="choice" data-go="escape"><span>🏃 Escape</span></button>`;
     }
-    html += `<div class="section-title">Everyday</div>`;
-    html += acts.length
-      ? acts.map((a, i) => `<button class="choice" data-act="${i}"><span>${esc(a.name)}</span><span class="meta">${a.cost ? ch.currency + fmt(a.cost) : 'Free'}</span></button>`).join('')
-      : `<div class="lead">Nothing fits your age yet.</div>`;
+    html += `<div class="tiles">`;
+    html += acts.map((a, i) => `<button class="tile" data-act="${i}"><b>${ACT_ICO[a.id] || '✨'}</b><span>${esc(ACT_SHORT[a.id] || a.name)}</span></button>`).join('');
     if (!ch.criminal.inPrison) {
-      html += `<div class="section-title">Health</div><button class="choice" data-go="doctor"><span>Doctor</span><span class="meta">treat what is wrong</span></button>`;
-      html += `<div class="section-title">Chance</div><button class="choice" data-go="casino"><span>Casino</span><span class="meta">slots, cards, horses</span></button>`;
+      html += `<button class="tile" data-go="doctor"><b>🏥</b><span>Doctor</span></button>`;
+      html += `<button class="tile" data-go="casino"><b>🎰</b><span>Casino</span></button>`;
+      html += `<button class="tile" data-go="pets"><b>🐾</b><span>Pets</span></button>`;
+      html += `<button class="tile" data-go="vacation"><b>✈️</b><span>Trip</span></button>`;
+      if (ch.age >= 16 && !(ch.flags && ch.flags.license)) html += `<button class="tile" data-go="license"><b>🚗</b><span>License</span></button>`;
+      html += `<button class="tile" data-go="military"><b>🎖️</b><span>Army</span></button>`;
+      html += `<button class="tile" data-go="power"><b>👑</b><span>Power</span></button>`;
+    }
+    html += `</div>`;
+    if (!ch.criminal.inPrison) {
       const crimes = RTP.crimeSystem.listCrimes(state);
-      html += `<div class="section-title">Crime</div><div class="fineprint">Notoriety ${ch.criminal.notoriety}/100 · ${ch.criminal.record.length} convictions</div>`;
-      html += crimes.length
-        ? crimes.map((c, i) => `<button class="choice" data-crime="${i}"><span>${esc(c.name)}</span><span class="meta">${esc((c.desc || '').slice(0, 42))}</span></button>`).join('')
-        : `<div class="lead">No jobs open right now.</div>`;
-      html += `<div class="section-title">Service</div><button class="choice" data-go="military"><span>Military</span><span class="meta">enlist and deploy</span></button>`;
-      html += `<div class="section-title">Ambition</div><button class="choice" data-go="power"><span>Power</span><span class="meta">fame and office</span></button>`;
+      if (crimes.length) {
+        html += `<div class="section-title">Crime · ${ch.criminal.notoriety}</div><div class="tiles">`;
+        html += crimes.map((c, i) => `<button class="tile danger" data-crime="${i}"><b>${CRIME_ICO[c.id] || '🔫'}</b><span>${esc(CRIME_SHORT[c.id] || c.name)}</span></button>`).join('');
+        html += `</div>`;
+      }
       openSheet(html);
       app().querySelectorAll('[data-act]').forEach((b) => (b.onclick = () => { actionResult(RTP.activitySystem.doActivity(state, acts[+b.dataset.act])); openActivities(); }));
       app().querySelectorAll('[data-crime]').forEach((b) => (b.onclick = () => { actionResult(RTP.crimeSystem.commit(state, crimes[+b.dataset.crime])); if (state.char.alive) openActivities(); }));
@@ -605,12 +645,29 @@
       $('[data-go="casino"]').onclick = casinoSheet;
       $('[data-go="military"]').onclick = catMilitary;
       $('[data-go="power"]').onclick = catPower;
+      $('[data-go="pets"]').onclick = petSheet;
+      $('[data-go="vacation"]').onclick = () => { actionResult(RTP.lifeSystem.vacation(state)); openActivities(); };
+      const lic = $('[data-go="license"]');
+      if (lic) lic.onclick = () => { actionResult(RTP.lifeSystem.license(state)); openActivities(); };
       return;
     }
     openSheet(html);
     app().querySelectorAll('[data-act]').forEach((b) => (b.onclick = () => { actionResult(RTP.activitySystem.doActivity(state, acts[+b.dataset.act])); openActivities(); }));
     const escBtn = $('[data-go="escape"]');
     if (escBtn) escBtn.onclick = () => { actionResult(RTP.crimeSystem.escape(state)); if (state.char.alive) openActivities(); };
+  }
+  function petSheet() {
+    const ch = state.char;
+    ch.pets = ch.pets || [];
+    let html = `<h2>🐾</h2>`;
+    html += ch.pets.length ? ch.pets.map((p) => `<div class="list-item"><div class="li-main"><div class="li-title">${p.emoji} ${esc(p.name)}</div><div class="li-sub">${esc(p.label)} · ${p.age} · ${p.bond}</div></div><button class="btn" data-play="${p.id}">Play</button><button class="btn ghost" data-bye="${p.id}">Bye</button></div>`).join('') : `<div class="lead">No pets.</div>`;
+    html += `<div class="section-title">Adopt</div><div class="tiles">`;
+    html += RTP.petSystem.kinds().map((k) => `<button class="tile" data-pet="${k.id}"><b>${k.emoji}</b><span>${k.name}</span></button>`).join('');
+    html += `</div>`;
+    openSheet(html);
+    app().querySelectorAll('[data-pet]').forEach((b) => (b.onclick = () => { actionResult(RTP.petSystem.adopt(state, b.dataset.pet)); petSheet(); }));
+    app().querySelectorAll('[data-play]').forEach((b) => (b.onclick = () => { actionResult(RTP.petSystem.play(state, b.dataset.play)); petSheet(); }));
+    app().querySelectorAll('[data-bye]').forEach((b) => (b.onclick = () => { actionResult(RTP.petSystem.rehome(state, b.dataset.bye)); petSheet(); }));
   }
   function casinoSheet() {
     const ch = state.char;

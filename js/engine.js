@@ -382,6 +382,7 @@
 
     // ---- schooling auto-progress ----
     if (RTP.eduSystem && RTP.eduSystem.yearly) RTP.eduSystem.yearly(state, yearLog);
+    if (RTP.petSystem && RTP.petSystem.yearly) RTP.petSystem.yearly(state, yearLog);
 
     // ---- job: salary income, raises, performance ----
     if (ch.job && !ch.criminal.inPrison) {
@@ -508,7 +509,13 @@
   // =====================================================================
   function eligibleEvents(state) {
     const all = data().events || [];
-    return all.filter((e) => meetsCond(state, e.cond) && !(e.once && state.char.flags['evt_' + e.id]));
+    const seen = state.char.eventSeen || {};
+    return all.filter((e) => {
+      if (!meetsCond(state, e.cond)) return false;
+      if (e.once && state.char.flags['evt_' + e.id]) return false;
+      if (seen[e.id] != null && state.char.age - seen[e.id] < 16) return false;
+      return true;
+    });
   }
 
   function eventPercent(e, unhinged) {
@@ -518,138 +525,104 @@
     return Math.min(0.48, p);
   }
 
-  // Each life beat is its own yearly percent. Misses stay quiet. Hits are
-  // capped so one year cannot dump the whole deck.
+  // Yearly beats come from data/beats.js. Each one has its own percent
+  // and a cooldown, so the same line cannot nag every year.
   function rollYearChances(state, yearLog) {
     const ch = state.char;
     const rng = RTP.rng;
     const wild = !!(state.settings && state.settings.chaos === 'unhinged');
-    const scale = wild ? 1.55 : 1;
+    const scale = wild ? 1.35 : 1;
+    const cap = wild ? 3 : 2;
+    ch.cooldown = ch.cooldown || {};
+    const beats = (data().beats || []).filter((b) => beatOk(state, b));
+    const bag = rng.shuffle ? rng.shuffle(beats.slice()) : beats.slice();
     let hits = 0;
-    const cap = wild ? 5 : 3;
-
-    function hit(base, gate, apply) {
-      if (hits >= cap) return;
-      if (gate && !gate()) return;
-      const p = Math.min(0.8, base * scale);
-      if (!rng.chance(p)) return;
-      const text = apply();
-      if (!text) return;
+    for (let i = 0; i < bag.length && hits < cap; i++) {
+      const b = bag[i];
+      const p = Math.min(0.72, (b.p || 0.08) * scale);
+      if (!rng.chance(p)) continue;
+      const text = fireBeat(state, b);
+      if (!text) continue;
       hits += 1;
-      const shown = Math.max(1, Math.round(p * 100));
-      yearLog.push({ text: '(' + shown + '%) ' + text, type: 'event' });
+      ch.cooldown[b.id] = ch.age + (b.cool || 12);
+      yearLog.push({ text: (b.emoji || '🎲') + ' ' + text, type: b.type || 'event', pct: Math.max(1, Math.round(p * 100)) });
     }
+  }
 
-    const aliveRels = () => ch.relationships.filter((r) => r.alive);
-    const moneyWord = (n) => ch.currency + fmt(Math.abs(Math.round(n)));
+  function beatOk(state, b) {
+    const ch = state.char;
+    if (ch.age < (b.min || 0) || ch.age > (b.max == null ? 200 : b.max)) return false;
+    const cool = (ch.cooldown || {})[b.id];
+    if (cool != null && ch.age < cool) return false;
+    const prison = !!(ch.criminal && ch.criminal.inPrison);
+    if (b.need === 'prison') return prison;
+    if (prison) return false;
+    if (b.need === 'school' && !(ch.education && ch.education.inSchool)) return false;
+    if (b.need === 'job' && !ch.job) return false;
+    if (b.need === 'team' && !(ch.education && ch.education.team)) return false;
+    if (b.need === 'car' && !(ch.assets || []).some((a) => a.kind === 'car')) return false;
+    if (b.need === 'pet' && !(ch.pets && ch.pets.length)) return false;
+    if (b.need === 'partner' && !partner(ch)) return false;
+    if (b.need === 'noto' && (ch.criminal.notoriety || 0) < 20) return false;
+    if (b.need === 'license' && !(ch.flags && ch.flags.license)) return false;
+    return true;
+  }
 
-    if (ch.criminal.inPrison) {
-      hit(0.22, null, () => {
-        applyEffect(state, { happiness: -4, health: -2 });
-        return 'A bad week on the block. You kept your head down.';
-      });
-      hit(0.12, null, () => {
-        applyEffect(state, { happiness: 5, karma: 1 });
-        return 'Someone on the inside shared a meal. The year hurt less.';
-      });
-      hit(0.08, null, () => {
-        const cut = rng.int(1, 2);
-        ch.criminal.sentence = Math.max(ch.criminal.served + 1, ch.criminal.sentence - cut);
-        return 'Good behavior shaved time off your sentence.';
-      });
-      return;
+  function fireBeat(state, b) {
+    const ch = state.char;
+    const rng = RTP.rng;
+    const alive = (ch.relationships || []).filter((r) => r.alive);
+    const rel = alive.length ? rng.pick(alive) : null;
+    const pet = (ch.pets && ch.pets.length) ? rng.pick(ch.pets) : null;
+    let text = b.text || '';
+    text = text.replace(/\{rel\}/g, rel ? rel.name : 'someone');
+    text = text.replace(/\{job\}/g, ch.job ? ch.job.title : 'work');
+    text = text.replace(/\{team\}/g, (ch.education && ch.education.team) ? ch.education.team.name : 'the team');
+    text = text.replace(/\{city\}/g, ch.city || ch.country || 'town');
+    text = text.replace(/\{pet\}/g, pet ? pet.name : 'your pet');
+    if (b.kind === 'rel+' && rel) changeRel(ch, rel, rng.int(4, 12));
+    if (b.kind === 'rel-' && rel) changeRel(ch, rel, -rng.int(4, 12));
+    if ((b.kind === 'rel+' || b.kind === 'rel-') && !rel) return '';
+    if (b.kind === 'cash') {
+      let n = rng.int(b.lo || 20, b.hi || 200);
+      if (b.spend) n = -Math.min(Math.max(0, ch.money), n);
+      addMoney(state, n);
+      text = text.replace(/\{cash\}/g, ch.currency + fmt(Math.abs(n)));
     }
-
-    hit(0.2, () => !!ch.job, () => {
-      const bonus = Math.max(50, Math.round(ch.job.salary * rng.int(3, 9) / 100));
-      addMoney(state, bonus);
-      return 'A bonus landed: ' + moneyWord(bonus) + '.';
-    });
-    hit(0.1, () => ch.job && (ch.job.performance || 0) >= 70, () => {
-      const bump = rng.int(6, 14);
+    if (b.kind === 'bonus' && ch.job) {
+      const n = Math.max(40, Math.round(ch.job.salary * rng.int(3, 8) / 100));
+      addMoney(state, n);
+      text = text.replace(/\{cash\}/g, ch.currency + fmt(n));
+    }
+    if (b.kind === 'raise' && ch.job) {
+      const bump = rng.int(4, 12);
       ch.job.salary = Math.round(ch.job.salary * (1 + bump / 100));
       ch.salary = ch.job.salary;
-      applyEffect(state, { happiness: 4 });
-      return 'Your work got noticed. Pay went up ' + bump + '%.';
-    });
-    hit(0.07, () => ch.job && (ch.job.performance || 50) < 35, () => {
+      text = text.replace(/\{pct\}/g, String(bump));
+    }
+    if (b.kind === 'fired' && ch.job) {
       const title = ch.job.title;
       ch.job = null;
       ch.salary = 0;
-      applyEffect(state, { happiness: -10 });
-      return 'You were let go from ' + title + '.';
-    });
-    hit(0.16, () => ch.education && ch.education.inSchool, () => {
-      applyEffect(state, { smarts: rng.int(1, 3), happiness: 4 });
-      return 'A teacher praised you in front of the class.';
-    });
-    hit(0.12, () => ch.education && ch.education.inSchool && ch.age < 18, () => {
-      applyEffect(state, { happiness: -7, health: -2 });
-      return 'A bully made this year a grind.';
-    });
-    hit(0.14, () => ch.age >= 8, () => {
-      const found = rng.int(20, 180) * (ch.age >= 18 ? 3 : 1);
-      addMoney(state, found);
-      return 'You found ' + moneyWord(found) + ' and kept it.';
-    });
-    hit(0.045, () => ch.age >= 18, () => {
-      if (rng.chance(0.12)) {
-        const jack = rng.int(8000, 180000);
+      text = text.replace(/\{job\}/g, title);
+    }
+    if (b.kind === 'lotto') {
+      if (rng.chance(0.1)) {
+        const jack = rng.int(5000, 120000);
         addMoney(state, jack);
-        applyEffect(state, { happiness: 12 });
-        return 'A scratch card hit for ' + moneyWord(jack) + '.';
+        text = 'Scratch card hit for ' + ch.currency + fmt(jack) + '.';
+      } else {
+        const cost = Math.min(Math.max(0, ch.money), rng.int(5, 30));
+        addMoney(state, -cost);
+        text = cost ? 'Lottery ticket. Lost ' + ch.currency + fmt(cost) + '.' : 'Wanted a ticket. Pockets empty.';
       }
-      const cost = Math.min(Math.max(0, ch.money), rng.int(5, 40));
-      addMoney(state, -cost);
-      return cost ? 'You bought a lottery ticket for ' + moneyWord(cost) + '. It lost.' : 'You wanted a lottery ticket. Your pockets were empty.';
-    });
-    hit(0.09, () => ch.age >= 12 && ch.money > 30, () => {
-      const lost = Math.min(ch.money, rng.int(25, Math.max(40, Math.round(ch.money * 0.08))));
-      addMoney(state, -lost);
-      applyEffect(state, { happiness: -6, health: -2 });
-      return 'You got mugged. They took ' + moneyWord(lost) + '.';
-    });
-    hit(0.15, () => aliveRels().length > 0, () => {
-      const r = rng.pick(aliveRels());
-      changeRel(ch, r, rng.int(4, 10));
-      applyEffect(state, { happiness: 3 });
-      return rng.pick([
-        r.name + ' made time for you. That one mattered.',
-        r.name + ' showed up when you needed them.',
-        'You and ' + r.name + ' laughed until it hurt.',
-        r.name + ' cooked for you. Ordinary, and good.'
-      ]);
-    });
-    hit(0.16, () => aliveRels().length > 0, () => {
-      const r = rng.pick(aliveRels());
-      changeRel(ch, r, -rng.int(5, 14));
-      applyEffect(state, { happiness: -4 });
-      return rng.pick([
-        'You and ' + r.name + ' had a real fight.',
-        r.name + ' slammed a door. The house went quiet.',
-        'A dumb argument with ' + r.name + ' ate the evening.',
-        'You and ' + r.name + ' stopped talking for a while.'
-      ]);
-    });
-    hit(0.11, () => ch.age >= 14, () => {
-      applyEffect(state, { happiness: rng.int(4, 9), looks: 1 });
-      return 'A stranger said you looked great. You believed them.';
-    });
-    hit(0.08, () => ch.age >= 16, () => {
-      addFame(state, rng.int(2, 10));
-      applyEffect(state, { happiness: 3 });
-      return 'Something you posted got passed around.';
-    });
-    hit(0.18, () => ch.assets.some((a) => a.kind === 'car'), () => {
-      const cost = Math.min(Math.max(0, ch.money), rng.int(180, 1600));
-      addMoney(state, -cost);
-      applyEffect(state, { happiness: -3 });
-      return cost ? 'The car broke down. The bill was ' + moneyWord(cost) + '.' : 'The car broke down. You had nothing for the shop.';
-    });
-    hit(0.1, () => ch.age >= 16 && (ch.criminal.notoriety || 0) >= 15, () => {
-      applyEffect(state, { happiness: -5 });
-      return 'Police stopped you because of your name. They let you walk.';
-    });
+    }
+    if (b.kind === 'cut' && ch.criminal && ch.criminal.inPrison) {
+      const cut = rng.int(1, 2);
+      ch.criminal.sentence = Math.max(ch.criminal.served + 1, ch.criminal.sentence - cut);
+    }
+    if (b.eff) applyEffect(state, b.eff);
+    return text;
   }
 
   function runYearlyEvents(state, yearLog) {
@@ -666,15 +639,19 @@
     });
     const cap = unhinged ? 4 : 2;
     const chosen = hits.length > cap ? rng.sample(hits, cap) : hits;
+    state.char.eventSeen = state.char.eventSeen || {};
     chosen.forEach((row) => {
       const e = row.e;
       const pct = Math.max(1, Math.round(row.p * 100));
+      state.char.eventSeen[e.id] = state.char.age;
       if (e.once) state.char.flags['evt_' + e.id] = true;
       if (e.choices && e.choices.length) {
         interactive.push(Object.assign({}, e, { _pct: pct }));
       } else {
         if (e.eff) applyEffect(state, e.eff, { cause: e.cause });
-        yearLog.push({ text: '(' + pct + '%) ' + resolveText(state, e.text), type: e.type || 'event' });
+        const line = resolveText(state, e.text);
+        const icon = e.emoji ? e.emoji + ' ' : '';
+        yearLog.push({ text: icon + line, type: e.type || 'event', pct: pct });
       }
     });
     if (interactive.length) emit('events', { state, events: interactive });
@@ -705,6 +682,10 @@
       .replace(/\{last\}/g, ch.last)
       .replace(/\{country\}/g, ch.country)
       .replace(/\{city\}/g, ch.city || ch.country)
+      .replace(/\{rel\}/g, (function () {
+        const alive = (ch.relationships || []).filter((r) => r.alive);
+        return alive.length ? RTP.rng.pick(alive).name : 'someone';
+      })())
       .replace(/\{he\}/g, genderWord(ch.sex, 'he', 'she'))
       .replace(/\{him\}/g, genderWord(ch.sex, 'him', 'her'))
       .replace(/\{his\}/g, genderWord(ch.sex, 'his', 'her'));
