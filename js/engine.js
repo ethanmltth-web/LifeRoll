@@ -438,6 +438,8 @@
     if (ch.alive) peopleYear(state, yearLog);
 
     // ---- percent rolls: each possible beat has its own chance this year ----
+    if (ch.alive && RTP.spice && RTP.spice.yearly) RTP.spice.yearly(state, yearLog);
+
     if (ch.alive) rollYearChances(state, yearLog);
 
     // ---- random life events (each eligible event rolls its own %) ----
@@ -672,6 +674,9 @@
       ch.cooldown['spark_' + spark.id] = ch.age + (spark.rare === 'rare' ? 14 : 6);
       if (spark.once) ch.flags['spark_' + spark.id] = true;
     }
+    const spiceCard = state._spiceCard;
+    state._spiceCard = null;
+    if (spiceCard && !(spark && spark.rare === 'legend')) cards = [spiceCard].concat(cards).slice(0, unhinged ? 5 : 3);
     emit('events', { state, events: cards });
   }
 
@@ -950,6 +955,10 @@
     eff = applyCashRange(state, extra, eff);
     if (eff) applyEffect(state, eff, { cause: event.cause });
     applyChoiceExtras(state, extra);
+    if (extra.spice && RTP.spice && RTP.spice.apply) {
+      const line = RTP.spice.apply(state, extra.spice);
+      if (line) outcomeText = line;
+    }
     log(state, resolveText(state, outcomeText), event.type || 'event');
     if (state.char.alive && !(event && event.rare === 'legend')) {
       const twist = maybeTwist(state);
@@ -997,6 +1006,7 @@
       title: bestTitle(ch)
     });
     log(state, `${ch.first} ${ch.last} died at age ${ch.age} from ${cause}. Net worth: ${ch.currency}${fmt(worth)}.`, 'death');
+    if (RTP.spice && RTP.spice.onDeath) RTP.spice.onDeath(state);
     emit('death', state);
     save(state);
   }
@@ -1074,7 +1084,7 @@
     return ch.attractedTo;
   }
   function labelRel(r) {
-    const map = { father: 'father', mother: 'mother', sibling: 'sibling', partner: 'partner', spouse: 'spouse', fiance: 'fiancé', child: 'child', friend: 'friend', pet: 'pet', coworker: 'coworker' };
+    const map = { father: 'father', mother: 'mother', sibling: 'sibling', partner: 'partner', spouse: 'spouse', fiance: 'fiancé', child: 'child', friend: 'friend', pet: 'pet', coworker: 'coworker', rival: 'rival' };
     return map[r.type] || r.type;
   }
   function fmt(n) {

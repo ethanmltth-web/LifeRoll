@@ -413,7 +413,7 @@
   }
 
   function relEmoji(r) {
-    const m = { mother: '👩', father: '👨', sibling: '🧒', partner: '💕', spouse: '💍', fiance: '💍', child: '👶', friend: '👋', coworker: '💼', classmate: '🎒' };
+    const m = { mother: '👩', father: '👨', sibling: '🧒', partner: '💕', spouse: '💍', fiance: '💍', child: '👶', friend: '👋', coworker: '💼', classmate: '🎒', rival: '⚔️' };
     return m[r.type] || '🙂';
   }
 
@@ -812,9 +812,22 @@
     const ch = state.char;
     const acts = RTP.activitySystem.list(state).filter((a) => a.id !== 'doctor_visit');
     let html = `<h2>🎯</h2>`;
+    if (RTP.spice && RTP.spice.blurb) {
+      const line = RTP.spice.blurb(ch);
+      if (line) html += `<div class="lead">${esc(line)}</div>`;
+    }
     if (ch.criminal.inPrison) {
       html += `<div class="lead">🔒 ${ch.criminal.served}/${ch.criminal.sentence}</div>`;
       html += `<button class="choice" data-go="escape"><span>🏃 Escape</span></button>`;
+    }
+    if (!ch.criminal.inPrison && RTP.spice) {
+      html += `<div class="section-title">Life</div><div class="tiles">`;
+      html += `<button class="tile" data-go="habits"><b>🔁</b><span>Habits</span></button>`;
+      html += `<button class="tile" data-go="night"><b>🌙</b><span>Night</span></button>`;
+      html += `<button class="tile" data-go="secret"><b>🤫</b><span>Secret</span></button>`;
+      html += `<button class="tile" data-go="charm"><b>🍀</b><span>Charm</span></button>`;
+      if (RTP.spice.owesYou(ch)) html += `<button class="tile" data-go="favor"><b>🤝</b><span>Favor</span></button>`;
+      html += `</div>`;
     }
     html += `<div class="tiles">`;
     html += acts.map((a, i) => `<button class="tile" data-act="${i}"><b>${ACT_ICO[a.id] || '✨'}</b><span>${esc(ACT_SHORT[a.id] || a.name)}</span></button>`).join('');
@@ -843,6 +856,8 @@
       $('[data-go="military"]').onclick = catMilitary;
       $('[data-go="power"]').onclick = catPower;
       $('[data-go="pets"]').onclick = petSheet;
+      const lifeGo = { habits: habitSheet, night: nightSheet, secret: secretSheet, charm: charmSheet, favor: () => { actionResult(RTP.spice.callFavor(state)); openActivities(); } };
+      Object.keys(lifeGo).forEach((k) => { const b = $('[data-go="' + k + '"]'); if (b) b.onclick = lifeGo[k]; });
       $('[data-go="vacation"]').onclick = () => { actionResult(RTP.lifeSystem.vacation(state)); openActivities(); };
       const lic = $('[data-go="license"]');
       if (lic) lic.onclick = () => { actionResult(RTP.lifeSystem.license(state)); openActivities(); };
@@ -852,6 +867,64 @@
     app().querySelectorAll('[data-act]').forEach((b) => (b.onclick = () => { actionResult(RTP.activitySystem.doActivity(state, acts[+b.dataset.act])); openActivities(); }));
     const escBtn = $('[data-go="escape"]');
     if (escBtn) escBtn.onclick = () => { actionResult(RTP.crimeSystem.escape(state)); if (state.char.alive) openActivities(); };
+  }
+  function habitSheet() {
+    const ch = state.char;
+    const mine = (ch.life && ch.life.habits) || [];
+    const habits = RTP.spice.habits();
+    let html = `<h2>🔁 Habits</h2><div class="lead">Two at a time. They help one thing and cost another. A strong grip is hard to quit.</div>`;
+    html += habits.map((h) => {
+      const have = mine.find((x) => x.id === h.id);
+      return `<button class="choice" data-habit="${h.id}" data-on="${have ? '1' : '0'}"><span>${h.emoji} ${esc(h.name)}</span><span class="meta">${have ? 'Grip ' + have.grip + ' · tap to quit' : 'Pick up'}</span></button>`;
+    }).join('');
+    html += `<button class="btn ghost" id="backAct">Back</button>`;
+    openSheet(html);
+    app().querySelectorAll('[data-habit]').forEach((b) => (b.onclick = () => {
+      const r = b.dataset.on === '1' ? RTP.spice.quitHabit(state, b.dataset.habit) : RTP.spice.startHabit(state, b.dataset.habit);
+      actionResult(r);
+      habitSheet();
+    }));
+    $('#backAct').onclick = openActivities;
+  }
+  function nightSheet() {
+    const nights = RTP.spice.nights();
+    let html = `<h2>🌙 Night</h2><div class="lead">Once a year. Who shows up depends on your life.</div>`;
+    html += `<div class="tiles">` + nights.map((n) => `<button class="tile" data-night="${n.id}"><b>${n.emoji}</b><span>${esc(n.name)}</span></button>`).join('') + `</div>`;
+    html += `<button class="btn ghost" id="backAct2">Back</button>`;
+    openSheet(html);
+    app().querySelectorAll('[data-night]').forEach((b) => (b.onclick = () => { actionResult(RTP.spice.goNight(state, b.dataset.night)); nightSheet(); }));
+    $('#backAct2').onclick = openActivities;
+  }
+  function secretSheet() {
+    const ch = state.char;
+    const cur = ch.life && ch.life.secret;
+    let html = `<h2>🤫 Secret</h2><div class="lead">${cur ? esc(cur.emoji + ' ' + cur.name) + ' · heat ' + cur.heat : 'One secret. It helps you until it leaks.'}</div>`;
+    if (cur) html += `<button class="choice" id="dropSecret"><span>Let it go</span></button>`;
+    else html += RTP.spice.secrets().map((s) => `<button class="choice" data-secret="${s.id}"><span>${s.emoji} ${esc(s.name)}</span></button>`).join('');
+    html += `<button class="btn ghost" id="backAct3">Back</button>`;
+    openSheet(html);
+    app().querySelectorAll('[data-secret]').forEach((b) => (b.onclick = () => { actionResult(RTP.spice.startSecret(state, b.dataset.secret)); secretSheet(); }));
+    const drop = $('#dropSecret');
+    if (drop) drop.onclick = () => { actionResult(RTP.spice.dropSecret(state)); secretSheet(); };
+    $('#backAct3').onclick = openActivities;
+  }
+  function charmSheet() {
+    const ch = state.char;
+    const cur = ch.life && ch.life.charm;
+    let html = `<h2>🍀 Charm</h2><div class="lead">${cur ? esc(cur.emoji + ' ' + cur.name) : 'Carry one keepsake. It can save a year, or walk away.'}</div>`;
+    if (cur) {
+      html += `<div class="btn-row"><button class="btn" id="showCharm">Show off</button><button class="btn ghost" id="dropCharm">Drop</button></div>`;
+    } else {
+      html += `<div class="tiles">` + RTP.spice.charms().map((c) => `<button class="tile" data-charm="${c.id}"><b>${c.emoji}</b><span>${esc(c.name)}</span></button>`).join('') + `</div>`;
+    }
+    html += `<button class="btn ghost" id="backAct4">Back</button>`;
+    openSheet(html);
+    app().querySelectorAll('[data-charm]').forEach((b) => (b.onclick = () => { actionResult(RTP.spice.takeCharm(state, b.dataset.charm)); charmSheet(); }));
+    const show = $('#showCharm');
+    const drop = $('#dropCharm');
+    if (show) show.onclick = () => { actionResult(RTP.spice.showCharm(state)); charmSheet(); };
+    if (drop) drop.onclick = () => { actionResult(RTP.spice.dropCharm(state)); charmSheet(); };
+    $('#backAct4').onclick = openActivities;
   }
   function petSheet() {
     const ch = state.char;
