@@ -44,7 +44,7 @@
             ed.inSchool = false; ed.stage = 'graduated_hs';
           }
         }
-      } else if (ed.team && ed.stage !== 'university') {
+      } else if (ed.stage !== 'university' && roster(ch).length) {
         teamYear(state, yearLog);
       }
       // university auto-progress
@@ -66,40 +66,49 @@
       if (!team) return { ok: false, text: 'That team is gone.' };
       if (ch.age < 6 || ch.age > 22) return { ok: false, text: 'Wrong age for school teams.' };
       if (!ed.inSchool) return { ok: false, text: 'You are not in school.' };
-      if (ed.team) return { ok: false, text: 'You are already on ' + ed.team.name + '.' };
+      const mine = roster(ch);
+      if (mine.some((t) => t.id === id)) return { ok: false, text: 'You are already on ' + team.name + '.' };
+      if (mine.length >= 3) return { ok: false, text: 'Three teams is the max. Quit one first.' };
       const stat = Math.round(ch.stats[team.stat] || 0);
       const need = team.need || 'Athleticism';
       const score = stat + rng().int(-16, 14);
       if (score < 48) return { ok: false, text: team.emoji + ' Cut from ' + team.name + '. They wanted ' + need + ' (' + stat + ').' };
-      ed.team = { id: team.id, name: team.name, emoji: team.emoji, stat: team.stat, skill: 40, years: 0, captain: false, stats: {}, trained: {} };
-      fillSport(ed.team, SPORT_STATS[team.id], clamp(Math.round(stat * 0.45), 20, 70));
-      ed.team.skill = sportAvg(ed.team.stats);
-      return { ok: true, text: team.emoji + ' You made ' + team.name + '. ' + (team.need || 'Athleticism') + ' ' + Math.round(ch.stats[team.stat] || 0) + '.' };
+      const spot = { id: team.id, name: team.name, emoji: team.emoji, stat: team.stat, skill: 40, years: 0, captain: false, stats: {}, trained: {} };
+      fillSport(spot, SPORT_STATS[team.id], clamp(Math.round(stat * 0.45), 20, 70));
+      spot.skill = sportAvg(spot.stats);
+      mine.push(spot);
+      ed.team = mine[0];
+      return { ok: true, text: team.emoji + ' You made ' + team.name + '. ' + (team.need || 'Athleticism') + ' ' + stat + '. (' + mine.length + '/3)' };
     },
-    train(state, key) {
-      const ch = state.char, ed = ch.education;
-      if (!ed.team) return { ok: false, text: 'You are not on a team.' };
+    train(state, key, teamId) {
+      const ch = state.char;
+      const mine = roster(ch);
+      const t = mine.find((x) => x.id === teamId) || mine[0];
+      if (!t) return { ok: false, text: 'You are not on a team.' };
       ensureTeamStats(ch);
-      const pack = SPORT_STATS[ed.team.id] || [];
+      const pack = SPORT_STATS[t.id] || [];
       if (!pack.some((row) => row[0] === key)) return { ok: false, text: 'That stat is not on this team.' };
-      ed.team.trained = ed.team.trained || {};
-      if (ed.team.trained[key] === ch.age) return { ok: false, text: 'Already trained that this year.' };
-      ed.team.trained[key] = ch.age;
-      ed.team.stats[key] = clamp((ed.team.stats[key] || 0) + rng().int(4, 9), 0, 100);
-      ed.team.skill = sportAvg(ed.team.stats);
+      t.trained = t.trained || {};
+      if (t.trained[key] === ch.age) return { ok: false, text: 'Already trained that this year.' };
+      t.trained[key] = ch.age;
+      t.stats[key] = clamp((t.stats[key] || 0) + rng().int(4, 9), 0, 100);
+      t.skill = sportAvg(t.stats);
       E().applyEffect(state, { happiness: -1, health: 1 });
       const label = (pack.find((row) => row[0] === key) || [])[1] || key;
-      return { ok: true, text: ed.team.emoji + ' ' + label + ' is now ' + ed.team.stats[key] + '.' };
+      return { ok: true, text: t.emoji + ' ' + label + ' is now ' + t.stats[key] + '.' };
     },
     practice(state) {
       return { ok: false, text: 'Tap a stat and train it.' };
     },
-    leaveTeam(state) {
+    leaveTeam(state, id) {
       const ed = state.char.education;
-      if (!ed.team) return { ok: false, text: 'You are not on a team.' };
-      const name = ed.team.emoji + ' ' + ed.team.name;
-      ed.team = null;
-      return { ok: true, text: 'You quit ' + name + '.' };
+      const mine = roster(state.char);
+      const i = id ? mine.findIndex((t) => t.id === id) : 0;
+      if (i < 0 || !mine.length) return { ok: false, text: 'You are not on that team.' };
+      const t = mine[i];
+      mine.splice(i, 1);
+      ed.team = mine[0] || null;
+      return { ok: true, text: 'You quit ' + t.emoji + ' ' + t.name + '.' };
     },
     enrollUniversity(state, major) {
       const ch = state.char, ed = ch.education;
@@ -609,11 +618,21 @@
       if (holder.stats[row[0]] == null) holder.stats[row[0]] = clamp(base + rng().int(-8, 10), 5, 90);
     });
   }
+  function roster(ch) {
+    const ed = ch && ch.education;
+    if (!ed) return [];
+    if (!Array.isArray(ed.teams)) ed.teams = (ed.team && ed.team.id) ? [ed.team] : [];
+    ed.team = ed.teams[0] || null;
+    return ed.teams;
+  }
+  function bestTeamSkill(ch) {
+    return roster(ch).reduce((m, t) => Math.max(m, t.skill || 0), 0);
+  }
   function ensureTeamStats(ch) {
-    const t = ch.education && ch.education.team;
-    if (!t) return;
-    fillSport(t, SPORT_STATS[t.id] || SPORT_STATS.soccer, t.skill || 40);
-    t.skill = sportAvg(t.stats);
+    roster(ch).forEach((t) => {
+      fillSport(t, SPORT_STATS[t.id] || SPORT_STATS.soccer, t.skill || 40);
+      t.skill = sportAvg(t.stats);
+    });
   }
   const JOB_EXTRA = {
     Service: ['Customers', '🙂'], Retail: ['Sales', '🛒'], Labor: ['Stamina', '💪'], Trades: ['Craft', '🔧'],
@@ -758,7 +777,7 @@
     if (n.pop && (ed.popularity || 0) < n.pop - 12) return false;
     if (n.looks && ch.stats.looks < n.looks - 10) return false;
     if (n.smarts && ch.stats.smarts < n.smarts - 10) return false;
-    if (n.sport && (!(ed.team) || (ed.team.skill || 0) < n.sport - 8)) return false;
+    if (n.sport && bestTeamSkill(ch) < n.sport - 8) return false;
     return true;
   }
   function offerWhy(ch, school) {
@@ -776,7 +795,7 @@
     if (!pool.length) { ed.offers = []; return; }
     const picked = rng().sample(pool, Math.min(pool.length, rng().chance(0.45) ? 2 : 1));
     ed.offers = picked.map((s) => {
-      const scholarship = (ed.grades || 0) >= 85 || (ed.popularity || 0) >= 82 || (ed.team && ed.team.skill >= 78);
+      const scholarship = (ed.grades || 0) >= 85 || (ed.popularity || 0) >= 82 || bestTeamSkill(ch) >= 78;
       return {
         name: s.name, city: s.city, perk: s.perk || 'smarts', cost: scholarship ? 0 : (s.cost || 0),
         scholarship: !!(s.cost && scholarship), why: offerWhy(ch, s)
@@ -797,7 +816,7 @@
     const key = ed.stage + '|' + ed.schoolName;
     if (ed.classKey !== key || !ed.classes || !ed.classes.length || !classmatesOf(ch).length) {
       const kept = retireClassmates(ch);
-      if (ed.team && ed._teamSchool && ed._teamSchool !== ed.schoolName) ed.team = null;
+      if (roster(ch).length && ed._teamSchool && ed._teamSchool !== ed.schoolName) { ed.teams = []; ed.team = null; }
       ed._teamSchool = ed.schoolName;
       ed.classKey = key;
       ed.clubs = [];
@@ -812,7 +831,7 @@
     if (!ed || !ed.inSchool || !ed.classes) return;
     let d = rng().int(-4, 2);
     if (ch.stats.looks >= 70) d += 2;
-    if (ed.team) d += 2;
+    if (roster(ch).length) d += 2;
     d += Math.min(3, (ed.clubs || []).length);
     const pals = classmatesOf(ch).filter((r) => r.friend && r.pop >= 70);
     d += Math.min(3, pals.length);
@@ -984,7 +1003,8 @@
     ed.classKey = '';
     ed.classes = [];
     ed.offers = [];
-    if (ed.team) ed.team = null;
+    ed.teams = [];
+    ed.team = null;
     ensureSchoolWorld(state);
     if (offer.perk === 'pop' || offer.perk === 'both') ed.popularity = clamp((ed.popularity || 40) + 8, 0, 100);
     if (offer.perk === 'smarts' || offer.perk === 'both') {
@@ -1046,41 +1066,44 @@
 
   function teamYear(state, yearLog) {
     const ch = state.char, ed = ch.education;
-    if (!ed || !ed.team) return;
-    const t = ed.team;
+    const mine = roster(ch);
+    if (!ed || !mine.length) return;
     const inRange = ed.inSchool && ch.age >= 6 && ch.age <= 22 && !ch.criminal.inPrison;
     if (!inRange) {
-      yearLog.push({ text: t.emoji + ' You left ' + t.name + '.', type: 'school' });
+      mine.forEach((t) => yearLog.push({ text: t.emoji + ' You left ' + t.name + '.', type: 'school' }));
+      ed.teams = [];
       ed.team = null;
       return;
     }
-    t.years = (t.years || 0) + 1;
     ensureTeamStats(ch);
-    Object.keys(t.stats).forEach((k) => {
-      const trained = t.trained && t.trained[k] === ch.age;
-      t.stats[k] = clamp(t.stats[k] + (trained ? 0 : rng().int(-2, 1)), 0, 100);
+    mine.forEach((t) => {
+      t.years = (t.years || 0) + 1;
+      Object.keys(t.stats).forEach((k) => {
+        const trained = t.trained && t.trained[k] === ch.age;
+        t.stats[k] = clamp(t.stats[k] + (trained ? 0 : rng().int(-2, 1)), 0, 100);
+      });
+      t.skill = sportAvg(t.stats);
+      if (rng().chance(0.07)) {
+        E().applyEffect(state, { health: -8, happiness: -4 });
+        yearLog.push({ text: t.emoji + ' Injury in ' + t.name + '. You sat out.', type: 'health' });
+        return;
+      }
+      const roll = t.skill + rng().int(0, 36);
+      if (roll > 92) {
+        t.captain = true;
+        const bump = { happiness: 6 };
+        bump[t.stat] = 2;
+        E().applyEffect(state, bump);
+        yearLog.push({ text: t.emoji + ' MVP. You are captain of ' + t.name + '.', type: 'school' });
+      } else if (roll > 58) {
+        E().applyEffect(state, { happiness: 3 });
+        yearLog.push({ text: t.emoji + ' ' + t.name + ' won.', type: 'school' });
+      } else {
+        E().applyEffect(state, { happiness: -2 });
+        yearLog.push({ text: t.emoji + ' ' + t.name + ' lost.', type: 'school' });
+      }
     });
-    t.skill = sportAvg(t.stats);
-    if (rng().chance(0.07)) {
-      E().applyEffect(state, { health: -8, happiness: -4 });
-      yearLog.push({ text: t.emoji + ' Injury in ' + t.name + '. You sat out.', type: 'health' });
-      return;
-    }
-    const roll = t.skill + rng().int(0, 36);
-    if (roll > 92) {
-      t.captain = true;
-      const bump = { happiness: 6 };
-      bump[t.stat] = 2;
-      E().applyEffect(state, bump);
-      yearLog.push({ text: t.emoji + ' MVP. You are captain of ' + t.name + '.', type: 'school' });
-    } else if (roll > 58) {
-      E().applyEffect(state, { happiness: 3 });
-      yearLog.push({ text: t.emoji + ' ' + t.name + ' won.', type: 'school' });
-    } else {
-      E().applyEffect(state, { happiness: -2 });
-      yearLog.push({ text: t.emoji + ' ' + t.name + ' lost.', type: 'school' });
-    }
-    if (ch.age >= 17 && ch.age <= 18 && t.skill >= 72 && rng().chance(0.4) && !ch.flags.scholarship) {
+    if (ch.age >= 17 && ch.age <= 18 && bestTeamSkill(ch) >= 72 && rng().chance(0.4) && !ch.flags.scholarship) {
       ch.flags.scholarship = true;
       const grant = rng().int(4000, 20000);
       E().addMoney(state, grant);
@@ -1189,6 +1212,7 @@
   // expose
   eduSystem.statPack = SPORT_STATS;
   eduSystem.ensureTeam = ensureTeamStats;
+  eduSystem.roster = roster;
   careerSystem.jobSport = JOB_SPORT;
   careerSystem.isSport = isSportJob;
   careerSystem.sync = ensureJobBars;

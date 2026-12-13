@@ -564,7 +564,7 @@
     if (prison) return false;
     if (b.need === 'school' && !(ch.education && ch.education.inSchool)) return false;
     if (b.need === 'job' && !ch.job) return false;
-    if (b.need === 'team' && !(ch.education && ch.education.team)) return false;
+    if (b.need === 'team' && !schoolTeams(ch).length) return false;
     if (b.need === 'car' && !(ch.assets || []).some((a) => a.kind === 'car')) return false;
     if (b.need === 'pet' && !(ch.pets && ch.pets.length)) return false;
     if (b.need === 'partner' && !partner(ch)) return false;
@@ -582,7 +582,8 @@
     let text = b.text || '';
     text = text.replace(/\{rel\}/g, rel ? rel.name : 'someone');
     text = text.replace(/\{job\}/g, ch.job ? ch.job.title : 'work');
-    text = text.replace(/\{team\}/g, (ch.education && ch.education.team) ? ch.education.team.name : 'the team');
+    const teams = schoolTeams(ch);
+    text = text.replace(/\{team\}/g, teams.length ? RTP.rng.pick(teams).name : 'the team');
     text = text.replace(/\{city\}/g, ch.city || ch.country || 'town');
     text = text.replace(/\{pet\}/g, pet ? pet.name : 'your pet');
     if (b.kind === 'rel+' && rel) changeRel(ch, rel, rng.int(4, 12));
@@ -723,7 +724,7 @@
     if (prison) return false;
     if (s.school && !(ch.education && ch.education.inSchool)) return false;
     if (s.job && !ch.job) return false;
-    if (s.team && !(ch.education && ch.education.team)) return false;
+    if (s.team && !schoolTeams(ch).length) return false;
     if (s.partner && !partner(ch)) return false;
     return true;
   }
@@ -818,11 +819,19 @@
     }
   }
 
+  function schoolTeams(ch) {
+    if (RTP.eduSystem && RTP.eduSystem.roster) return RTP.eduSystem.roster(ch);
+    const ed = ch && ch.education;
+    if (ed && Array.isArray(ed.teams) && ed.teams.length) return ed.teams;
+    if (ed && ed.team) return [ed.team];
+    return [];
+  }
+
   function bumpSport(ch, sport) {
     const bags = [];
-    if (ch.education && ch.education.team && ch.education.team.stats) bags.push(ch.education.team.stats);
+    schoolTeams(ch).forEach((t) => { if (t.stats) bags.push(t.stats); });
     if (ch.job && ch.job.sportStats) bags.push(ch.job.sportStats);
-    const bag = bags[0];
+    const bag = bags.length ? RTP.rng.pick(bags) : null;
     if (!bag) return;
     if (typeof sport === 'number') {
       const keys = Object.keys(bag);
@@ -862,8 +871,9 @@
         { text: 'Make a joke', out: 'The class laughed. Your performance did not.', eff: { happiness: 2 }, school: { effort: -2 } }
       ] });
     }
-    if (ch.education && ch.education.team) {
-      const t = ch.education.team;
+    const squad = schoolTeams(ch);
+    if (squad.length) {
+      const t = rng.pick(squad);
       pool.push({ w: 6, title: t.name, emoji: t.emoji || '🏅', type: 'school', text: 'Game day for ' + t.name + '. The coach is staring.', choices: [
         { text: 'Play hard', out: 'You played hard. A stat went up.', eff: { happiness: 2, health: -1 }, sport: 6 },
         { text: 'Play safe', out: 'You played safe and stayed healthy.', eff: { happiness: 1 }, sport: 2 },
@@ -899,7 +909,7 @@
     if (card.max != null && ch.age > card.max) return false;
     if (card.school && !(ch.education && ch.education.inSchool)) return false;
     if (card.job && !ch.job) return false;
-    if (card.team && !(ch.education && ch.education.team)) return false;
+    if (card.team && !schoolTeams(ch).length) return false;
     if (card.prison && !(ch.criminal && ch.criminal.inPrison)) return false;
     if (card.free && ch.criminal && ch.criminal.inPrison) return false;
     return true;
@@ -1223,11 +1233,14 @@
       if (patch.jobbar.performance != null) ch.job.performance = clamp(Math.round(patch.jobbar.performance), 0, 100);
       if (patch.jobbar.extra != null && ch.job.extra) ch.job.extra.value = clamp(Math.round(patch.jobbar.extra), 0, 100);
     }
-    if (patch.sport && ch.education && ch.education.team) {
-      const t = ch.education.team;
-      t.stats = t.stats || {};
-      Object.keys(patch.sport).forEach((k) => { t.stats[k] = clamp(Math.round(patch.sport[k]), 0, 100); });
-      if (RTP.eduSystem && RTP.eduSystem.ensureTeam) RTP.eduSystem.ensureTeam(ch);
+    if (patch.sport && ch.education) {
+      const mine = schoolTeams(ch);
+      const t = mine.find((x) => x.id === patch.sportTeam) || mine[0];
+      if (t) {
+        t.stats = t.stats || {};
+        Object.keys(patch.sport).forEach((k) => { t.stats[k] = clamp(Math.round(patch.sport[k]), 0, 100); });
+        if (RTP.eduSystem && RTP.eduSystem.ensureTeam) RTP.eduSystem.ensureTeam(ch);
+      }
     }
     if (patch.jsport && ch.job) {
       ch.job.sportStats = ch.job.sportStats || {};

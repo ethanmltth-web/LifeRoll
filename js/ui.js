@@ -275,7 +275,7 @@
   function godSheet() {
     const ch = state.char;
     const slider = (k, label) => `<div class="god-stat"><div class="lab"><span>${label}</span><b id="gv_${k}">${ch.stats[k]}</b></div><input class="god-range" type="range" min="${k === 'karma' ? -100 : 0}" max="100" value="${ch.stats[k]}" data-stat="${k}"></div>`;
-    const bar = (kind, key, label, value) => `<div class="god-stat"><div class="lab"><span>${esc(label)}</span><b>${Math.round(value || 0)}</b></div><input class="god-range" type="range" min="0" max="100" value="${Math.round(value || 0)}" data-${kind}="${key}"></div>`;
+    const bar = (kind, key, label, value, tid) => `<div class="god-stat"><div class="lab"><span>${esc(label)}</span><b>${Math.round(value || 0)}</b></div><input class="god-range" type="range" min="0" max="100" value="${Math.round(value || 0)}" data-${kind}="${key}"${tid ? ` data-tid="${tid}"` : ''}></div>`;
     if (RTP.careerSystem.sync) RTP.careerSystem.sync(ch);
     let extra = '';
     if (ch.education && ch.education.inSchool) {
@@ -288,11 +288,13 @@
       const pack = RTP.careerSystem.jobSport && (RTP.careerSystem.jobSport[ch.job.id] || (ch.job.category === 'Sports' ? RTP.careerSystem.jobSport.athlete : null));
       if (pack && ch.job.sportStats) extra += `<div class="section-title">Sport job</div>` + pack.map((row) => bar('jsport', row[0], row[1], ch.job.sportStats[row[0]])).join('');
     }
-    if (ch.education && ch.education.team) {
+    if (ch.education && RTP.eduSystem.roster) {
       if (RTP.eduSystem.ensureTeam) RTP.eduSystem.ensureTeam(ch);
-      const pack = (RTP.eduSystem.statPack && RTP.eduSystem.statPack[ch.education.team.id]) || [];
-      const stats = ch.education.team.stats || {};
-      extra += `<div class="section-title">${ch.education.team.emoji} ${esc(ch.education.team.name)}</div>` + pack.map((row) => bar('sport', row[0], row[1], stats[row[0]])).join('');
+      RTP.eduSystem.roster(ch).forEach((t) => {
+        const pack = (RTP.eduSystem.statPack && RTP.eduSystem.statPack[t.id]) || [];
+        const stats = t.stats || {};
+        extra += `<div class="section-title">${t.emoji} ${esc(t.name)}</div>` + pack.map((row) => bar('sport', row[0], row[1], stats[row[0]], t.id)).join('');
+      });
     }
     openSheet(`
       <h2>⚡ God Mode</h2>
@@ -315,7 +317,7 @@
       if (r.dataset.stat) patch.stats = { [r.dataset.stat]: +r.value };
       if (r.dataset.school) patch.school = { [r.dataset.school]: +r.value };
       if (r.dataset.jobbar) patch.jobbar = { [r.dataset.jobbar]: +r.value };
-      if (r.dataset.sport) patch.sport = { [r.dataset.sport]: +r.value };
+      if (r.dataset.sport) { patch.sport = { [r.dataset.sport]: +r.value }; if (r.dataset.tid) patch.sportTeam = r.dataset.tid; }
       if (r.dataset.jsport) patch.jsport = { [r.dataset.jsport]: +r.value };
       E().godSet(state, patch); renderStats();
     }));
@@ -360,8 +362,8 @@
 
   function renderStats() {
     const ch = state.char;
-    const team = ch.education && ch.education.team;
-    const role = ch.job ? ((ch.job.emoji || '💼') + ' ' + ch.job.title) : (team ? team.emoji + ' ' + team.name : (ch.education.inSchool ? '🎓 ' + ch.education.schoolType : 'Free'));
+    const squad = (ch.education && RTP.eduSystem.roster) ? RTP.eduSystem.roster(ch) : [];
+    const role = ch.job ? ((ch.job.emoji || '💼') + ' ' + ch.job.title) : (squad.length > 1 ? squad.map((t) => t.emoji).join('') : squad.length ? squad[0].emoji + ' ' + squad[0].name : (ch.education.inSchool ? '🎓 ' + ch.education.schoolType : 'Free'));
     const bits = [ch.age + ' · ' + (ch.mark ? ch.mark + ' · ' : '') + role, ch.city || ''];
     if (ch.flags && ch.flags.license) bits.push('🚗');
     if (state.settings && state.settings.chaos === 'unhinged') bits.push('🌪️');
@@ -548,7 +550,8 @@
       if (ch.age >= 6 && ch.age <= 22 && ed.stage !== 'university') html += `<button class="tile" data-s="teams"><b>🏅</b><span>Teams</span></button>`;
       html += `<button class="tile danger" data-s="drop"><b>🏃</b><span>Drop out</span></button>`;
       html += `</div>`;
-      if (ed.team) html += `<div class="lead">${ed.team.emoji} ${esc(ed.team.name)}${ed.team.captain ? ' · Captain' : ''}</div>`;
+      const squad = RTP.eduSystem.roster ? RTP.eduSystem.roster(ch) : [];
+      if (squad.length) html += `<div class="lead">${squad.map((t) => t.emoji + ' ' + esc(t.name) + (t.captain ? ' · Captain' : '')).join(' · ')}</div>`;
       (ed.offers || []).forEach((o, i) => {
         html += `<button class="choice" data-offer="${i}"><span>🏫 ${esc(o.name)}</span><span class="meta">${esc(o.city)}${o.scholarship ? ' · free' : o.cost ? ' · ' + ch.currency + fmt(o.cost) : ''}</span></button>`;
       });
@@ -647,23 +650,26 @@
     $('#backSchool2').onclick = () => catCareer();
   }
   function teamSheet() {
-    const ch = state.char, ed = ch.education;
+    const ch = state.char;
+    const mine = RTP.eduSystem.roster ? RTP.eduSystem.roster(ch) : [];
+    const on = {};
+    mine.forEach((t) => { on[t.id] = true; });
     let html = `<h2>🏅 Teams</h2>`;
-    if (ed.team) {
-      const pack = (RTP.eduSystem.statPack && RTP.eduSystem.statPack[ed.team.id]) || [];
-      html += `<div class="list-item"><div class="li-main"><div class="li-title">${ed.team.emoji} ${esc(ed.team.name)}${ed.team.captain ? ' · Captain' : ''}</div></div></div>`;
-      html += sportMeters(pack, ed.team.stats, 'train');
-      html += `<div class="tiles tiles-4"><button class="tile danger" id="leaveTeam"><b>🚪</b><span>Quit</span></button></div>`;
-    } else {
-      html += `<div class="lead">They can cut you. Soccer wants athleticism. Band wants music. Debate wants smarts.</div>`;
-      html += `<div class="tiles">${RTP.eduSystem.teams().map((t) => `<button class="tile" data-team="${t.id}"><b>${t.emoji}</b><span>${esc(t.name)}<br>${esc(t.need || '')}</span></button>`).join('')}</div>`;
+    html += `<div class="lead">${mine.length}/3 teams. They can still cut you.</div>`;
+    mine.forEach((t) => {
+      const pack = (RTP.eduSystem.statPack && RTP.eduSystem.statPack[t.id]) || [];
+      html += `<div class="list-item"><div class="li-main"><div class="li-title">${t.emoji} ${esc(t.name)}${t.captain ? ' · Captain' : ''}</div></div><button class="btn danger" data-quit="${t.id}">Quit</button></div>`;
+      html += sportMeters(pack, t.stats, 'train', t.id);
+    });
+    if (mine.length < 3) {
+      html += `<div class="section-title">Try out</div>`;
+      html += `<div class="tiles">${RTP.eduSystem.teams().filter((t) => !on[t.id]).map((t) => `<button class="tile" data-team="${t.id}"><b>${t.emoji}</b><span>${esc(t.name)}<br>${esc(t.need || '')}</span></button>`).join('')}</div>`;
     }
     html += `<button class="btn ghost" id="backSchool3">Back</button>`;
     openSheet(html);
     app().querySelectorAll('[data-team]').forEach((b) => (b.onclick = () => { actionResult(RTP.eduSystem.tryOut(state, b.dataset.team)); teamSheet(); }));
-    app().querySelectorAll('[data-train]').forEach((b) => (b.onclick = () => { actionResult(RTP.eduSystem.train(state, b.dataset.train)); teamSheet(); }));
-    const leave = $('#leaveTeam');
-    if (leave) leave.onclick = () => { actionResult(RTP.eduSystem.leaveTeam(state)); teamSheet(); };
+    app().querySelectorAll('[data-train]').forEach((b) => (b.onclick = () => { actionResult(RTP.eduSystem.train(state, b.dataset.train, b.dataset.tid)); teamSheet(); }));
+    app().querySelectorAll('[data-quit]').forEach((b) => (b.onclick = () => { actionResult(RTP.eduSystem.leaveTeam(state, b.dataset.quit)); teamSheet(); }));
     $('#backSchool3').onclick = () => catCareer();
   }
   function offerSheet(index) {
@@ -679,11 +685,11 @@
     const v = Math.max(0, Math.min(100, Math.round(value || 0)));
     return `<div class="meter"><div class="meter-lab"><span>${label}</span><b>${v}</b></div><div class="bar ${kind || 'smarts'}"><i style="width:${v}%"></i></div></div>`;
   }
-  function sportMeters(pack, stats, attr) {
+  function sportMeters(pack, stats, attr, teamId) {
     if (!pack || !pack.length || !stats) return '';
     return pack.map((row) => {
       const v = Math.max(0, Math.min(100, Math.round(stats[row[0]] || 0)));
-      return `<div class="meter"><div class="meter-lab"><span>${row[2] || ''} ${esc(row[1])}</span><b>${v}</b></div><div class="meter-row"><div class="bar health"><i style="width:${v}%"></i></div><button class="btn" data-${attr}="${row[0]}">Train</button></div></div>`;
+      return `<div class="meter"><div class="meter-lab"><span>${row[2] || ''} ${esc(row[1])}</span><b>${v}</b></div><div class="meter-row"><div class="bar health"><i style="width:${v}%"></i></div><button class="btn" data-${attr}="${row[0]}"${teamId ? ` data-tid="${teamId}"` : ''}>Train</button></div></div>`;
     }).join('');
   }
   function ensureJob(ch) {
